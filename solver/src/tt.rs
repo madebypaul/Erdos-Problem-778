@@ -5,6 +5,14 @@
 use std::alloc::{alloc_zeroed, dealloc, Layout};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use std::fs::File;
+use std::io::{BufWriter, Read, Write};
+use std::path::Path;
+
+/// Search progress (positions looked at), published for the status line.
+pub static PROGRESS: AtomicU64 = AtomicU64::new(0);
+const CK_MAGIC: u64 = 0x434c_5139_434b_5031; // "CLQ9CKP1"
+
 pub const KEY_MASK: u64 = (1u64 << 59) - 1;
 const VAL_BIT: u64 = 1 << 59;
 const VALID: u64 = 1 << 63;
@@ -68,6 +76,53 @@ impl TT {
             }
         }
         b[worst].store(neww, Ordering::Relaxed);
+    }
+
+    /// Save every solved position to `path` (written to a temp file first, then renamed, so a
+    /// crash or power cut mid-write can never damage the previous save). Returns entries saved.
+    pub fn dump(&self, path: &Path, tag: u64) -> std::io::Result<u64> {
+        let tmp = path.with_extension("tmp");
+        let mut count = 0u64;
+        {
+            let mut f = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
+            f.write_all(&CK_MAGIC.to_le_bytes())?;
+            f.write_all(&tag.to_le_bytes())?;
+            for i in 0..self.entries {
+                let w = unsafe { &*self.ptr.add(i) }.load(Ordering::Relaxed);
+                if w != 0 {
+                    f.write_all(&w.to_le_bytes())?;
+                    count += 1;
+                }
+            }
+            f.write_all(&(count ^ CK_MAGIC).to_le_bytes())?;
+            f.flush()?;
+            f.get_ref().sync_all()?;
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(count)
+    }
+
+    /// Reload a save made by `dump`. Refuses a file for a different game or a damaged file.
+    pub fn load(&self, path: &Path, tag: u64) -> std::io::Result<u64> {
+        let mut buf = Vec::new();
+        File::open(path)?.read_to_end(&mut buf)?;
+        let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
+        if buf.len() < 24 || buf.len() % 8 != 0 {
+            return Err(bad("wrong length"));
+        }
+        let word = |i: usize| u64::from_le_bytes(buf[i * 8..i * 8 + 8].try_into().unwrap());
+        let count = (buf.len() / 8 - 3) as u64;
+        if word(0) != CK_MAGIC || word(1) != tag || word(buf.len() / 8 - 1) != count ^ CK_MAGIC {
+            return Err(bad("wrong header, wrong game, or cut short"));
+        }
+        for i in 0..count as usize {
+            let w = word(2 + i);
+            if w & VALID == 0 {
+                return Err(bad("bad entry"));
+            }
+            self.store(w & KEY_MASK, w & VAL_BIT != 0, (w >> 60) & 7);
+        }
+        Ok(count)
     }
 
     /// Fraction of a sample of the table that is in use.

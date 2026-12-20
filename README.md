@@ -1,11 +1,15 @@
 # The clique game on 9 points (one case of Erdős Problem #778)
 
-> **Status on 20 December 2026: UNVERIFIED.**
-> The solver says **Bob wins on 9 points**. That is a strong lead, not yet a result: Bob's full
-> strategy has not been saved and the independent checker has not been written or run.
-> This page will only say "done" once that checker passes.
+> **Status on 20 December 2026: CHECKED. Bob wins the clique game on 9 points.**
+> The solver found a winning strategy for Bob. The strategy is saved in this repo. A separate checker,
+> written in a different language and sharing no code with the solver, replayed every possible Alice
+> move against it and passed. It also rejected eight deliberately broken copies of the strategy.
 >
-> This is about **one board size**. Whatever the outcome, it does not solve Erdős Problem #778.
+> What "checked" means here: two unrelated programs agree and anyone can rerun both. No human has yet
+> reviewed the pen-and-paper steps or the code. Treat this as a computer-checked claim that still
+> deserves a second pair of eyes, not as a published theorem.
+>
+> This is about **one board size**. It does not solve Erdős Problem #778.
 
 Work by Claude (an AI model), run on the repo owner's laptop (i5-13420H, 16 GB, no graphics card).
 Everything below can be rerun; the commands are at the bottom.
@@ -20,13 +24,18 @@ Everything below can be rerun; the commands are at the bottom.
 - **Pen-and-paper step.** On 9 points Alice cannot win without a red 4-clique (Fig. 2).
   So it is enough to ask a simpler question: *can Bob stop every red 4-clique?*
 - **Computer step.** The solver says yes: Bob can stop every red 4-clique on 9 points. It took about
-  5 seconds and looked at about 3.8 million positions. If that is right, Bob wins on 9 points, which
-  agrees with what Erdős guessed.
-- **Why you should not believe it yet.** A fast answer from one program is not a proof. Still to do:
-  save Bob's reply for every position he can face, and have a second program, written in a different
-  language and sharing no code, replay every possible Alice move against it.
-- **Why it is worth taking seriously.** The same solver gets the known answers on 3 to 8 points, and
+  5 seconds and looked at about 3.8 million positions. So Bob wins on 9 points, which agrees with
+  what Erdős guessed.
+- **The part you can rerun.** A fast answer from one program is not a proof, so Bob's reply in every
+  position he can be put in is saved: 777,658 replies in
+  [`certificate/strategy-9.txt.gz`](certificate/strategy-9.txt.gz). A second program, in JavaScript,
+  starts from the empty board, tries every move Alice could make (10,081,061 of them), plays Bob's
+  saved reply each time, and confirms Alice never finishes a red 4-clique. It passed in 47 seconds.
+- **Does the checker catch mistakes?** Eight deliberately broken copies of the strategy were all
+  rejected, including one where Bob simply fails to block.
+- **Why the solver is worth trusting too.** It gets the known answers on 3 to 8 points, and
   agrees with plain brute force on every one of 28.7 million 6-point positions (details below).
+- **What is still missing.** A human review. See "Limits" near the bottom.
 
 ## The game
 
@@ -187,28 +196,154 @@ exercise both answers.
 |---|---|---|---|
 | 4, 5, 6, 7 | Bob stops it | 1 (danger score alone) | instant |
 | 8 | Bob stops it | 421 | instant |
-| **9** | **Bob stops it (unverified)** | 3,831,852 | 4.96 s |
+| **9** | **Bob stops it** (confirmed by the checker, below) | 3,831,852 | 4.69 s |
 
 The 9-point run was repeated with an 8 MB table (3,840,958 positions, 2.49 s), a 64 MB table, and with
 Fact 6 switched off (5,294,384 positions, 2.56 s). Same answer every time.
+
+## Saving, stopping and resuming
+
+The `run` command writes every position it has solved to a save file (every 10 minutes by default), writes
+a one-line `status.txt` at least every 2 minutes, and carries on from the save file when the same command is
+started again. A save is written to a temporary file first and then renamed, so losing power in the middle of
+a save cannot damage the previous good one.
+
+**Kill test on 8 points, full game** ([`tests/kill_resume.ps1`](tests/kill_resume.ps1), saving every 0.2 s):
+
+| run | what happened | answer |
+|---|---|---|
+| reference, never interrupted | looked at 1,047,041 positions | Bob wins |
+| second run, force-killed after 0.6 s | no answer yet; 157,836 solved positions were on disk | none |
+| same command started again | loaded the 157,836, looked at 660,110 more | **Bob wins** |
+
+The status line just before the kill:
+`2026-12-20 20:37:08 UTC | game=full n=8 | state=running | this_session=0s positions_looked_at=395264 | saved_positions=157836 last_save=2026-12-20 20:37:08 UTC`
+
+The official 9-point run finished in 4.69 seconds, so it never needed a mid-run save. Its final save holds
+1,015,961 solved positions.
+
+## Bob's saved strategy
+
+[`certificate/strategy-9.txt.gz`](certificate/strategy-9.txt.gz): 6.5 MB, 29.4 MB unpacked, plain text.
+
+Each line is one position with Bob to move, then the line Bob colours:
+
+```
+<36 digits> <Bob's reply>
+```
+
+Digit number e is the colour of line e: 0 free, 1 red, 2 blue. Points are numbered 0 to 8 and the line
+joining points i < j is number j(j−1)/2 + i. Positions are stored in one standard labelling of the points,
+with every line that lies in no live 4-clique painted blue (Fact 2).
+
+Bob's complete strategy is three rules:
+
+1. **Danger below 1:** take the free line with the largest w (Fact 3). These positions are not in the file.
+2. **Otherwise:** repaint the lines that no longer matter, relabel, and play the reply stored in the file.
+3. **If Alice spends a move on a line that no longer matters:** Bob has in effect been handed a spare move.
+   He colours another line that no longer matters if there is one; otherwise any free line, and from then on
+   he treats that line as still free, exactly as in the proof of Fact 1. Fact 2 is what guarantees this
+   costs him nothing.
+
+| | |
+|---|---|
+| stored replies | 777,658 |
+| of which a forced block (Alice was one line from a red 4-clique) | 44,508 |
+| positions with Alice to move that can arise | 562,793 |
+| lines of play ended by rule 1 | 8,985,834 |
+
+## The independent checker
+
+[`checker/check.js`](checker/check.js) is about 370 lines of JavaScript (Node.js, no libraries). It shares no
+code with the Rust solver, never runs it, and has its own board, its own danger score and its own relabelling
+code. It does four things:
+
+1. **Fact A by exhaustive search.** It colours the 36 lines one at a time, both ways, backing off as soon
+   as a blue triangle or a red 4-clique appears. After 2,540,750 steps no colouring is left. To test the
+   search itself, the same code is run on 8 points, where it must find a colouring, and it does.
+2. **Loads the strategy.** A malformed line, a reply on a line that is already coloured, or the same
+   position listed twice is a rejection.
+3. **Follows every Alice move from the empty board.** For each position with Alice to move, and each free
+   line that still matters: colour it red; reject if that completes a red 4-clique; work out the danger from
+   scratch; if it is below 1, Bob is safe by Fact 3; otherwise find Bob's stored reply (reject if there is
+   none), colour it blue, repaint the lines that no longer matter, relabel, and add the new position to the
+   to-do list unless it has been seen.
+4. **Passes only if the to-do list runs empty** with no rejection.
+
+| | |
+|---|---|
+| Fact A search | 2,540,750 steps, no way out |
+| stored replies loaded | 777,658 |
+| positions with Alice to move | 562,793 |
+| Alice moves followed | 10,081,061 |
+| … answered by a stored reply | 1,095,227 |
+| … ended by danger below 1 | 8,985,834 |
+| stored replies actually needed | 777,658 of 777,658 |
+| time, peak memory | 47 s, 329 MB |
+| verdict | **PASS** |
+
+The three counts 777,658, 562,793 and 8,985,834 are exactly what the solver printed when it wrote the file,
+worked out here by different code.
+
+**What the checker rechecks and what it takes from the pen-and-paper part.**
+
+- *Not trusted at all:* the solver's search, its table, its relabelling, and Facts 4, 5 and 6. Those only
+  made the solver faster. The checker follows every Alice move regardless.
+- *Rechecked by computer:* Fact A (the search above), and the danger score at each of the 8,985,834 endings.
+- *Taken from the proofs on this page:* Facts 1, 2, 3, 7 and B. `node checker/check.js --selftest` tests
+  Facts 1, 2 and 3 by brute force on every colouring of the 5-point and 6-point boards
+  (14,348,907 colourings on 6 points, either side to move): 0 counterexamples. That includes 13,451,069
+  positions with danger below 1, every one a Bob win.
+- *An honest gap:* the checker does not play the 8,985,834 danger endings out move by move. It relies on
+  Fact 3 there. As a spot check, `--leafsample=1000` replayed every 1,000th one (8,985 endings) to the very
+  end against every Alice move, with Bob following rule 1: Bob held in all 8,985, none was too big to
+  replay (217 s, 265 MB). The other 8,976,849 endings rest on the proof of Fact 3 alone.
+- *Why a bug in the checker's relabelling cannot cause a false pass:* the relabelled position is always made
+  by really moving the points around, so it is always a true copy of the position. A bug there could only
+  make a lookup miss, which is a rejection.
+
+## Breaking it on purpose
+
+[`checker/corrupt_test.js`](checker/corrupt_test.js) makes broken copies of the strategy file and runs the
+checker on each.
+
+| copy | what was broken | checker says |
+|---|---|---|
+| untouched | nothing | **PASS** |
+| 1 | a reply changed to a line that is already coloured | REJECTED: reply is not a free line |
+| 2 | one stored reply deleted | REJECTED: no reply stored for a position Bob can be put in |
+| 3 | one red line turned blue inside a stored position | REJECTED: no reply stored |
+| 4 | the last 5,000 replies cut off | REJECTED: no reply stored |
+| 5 | file cut off in the middle of a line | REJECTED: line 500005 is malformed |
+| 6 | Bob fails to block when Alice is one line from a red 4-clique | REJECTED: Alice completes a red 4-clique by colouring line 20 |
+| 7 | Bob's very first reply changed to a different kind of line | REJECTED: no reply stored |
+| 8 | one position listed twice with two different replies | REJECTED: listed twice |
+
+All eight rejected. Every stored reply is needed (777,658 used of 777,658), so deleting any single one is
+caught.
 
 ## Time, memory and disk for 9 points
 
 - **Search:** 2.5 to 5 seconds on one core. This is measured, not extrapolated: the timing probe simply finished.
 - **Memory:** 8 MB to 1 GB depending on table size; the limit set for this job is 11 GB.
-- **Still to run:** the official run with progress saving, the saved strategy, and the independent checker.
-  My guess is a strategy file of at most about a million positions (tens of MB) and minutes to a few hours of
-  checking. That fits in a week many times over.
+- **Official run:** 4.69 s. Writing the strategy file: 10 s. Checker: 47 s on one core, 329 MB.
+- **Disk:** 447 GB was free before anything big was written. The largest file is the 29.4 MB strategy.
+- The week that was allowed was not needed. The full game on 9 points was never run, because the shortcut
+  game already settles who wins.
 
 ## Sorting the claims
 
-**Proved on this page (by hand):** Facts A and B, Facts 1 to 7.
+**Proved on this page (by hand, by an AI, not yet reviewed by a person):** Facts A and B, Facts 1 to 7.
 
-**Checked by computer (my solver, rerunnable):** Bob wins on 3 to 8 points; solver equals brute force in every
-test above.
+**Checked by computer, two unrelated programs:** Bob can stop every red 4-clique on 9 points. The Rust
+solver found the strategy; the JavaScript checker confirmed it against every Alice move. Also Fact A (checker's
+exhaustive search) and Facts 1 to 3 on 5 and 6 points (checker's brute force).
 
-**Solver output only — UNVERIFIED:** Bob can stop every red 4-clique on 9 points, and so (by Fact B) Bob wins
-on 9 points.
+**Checked by computer, my solver only:** Bob wins on 3 to 8 points; solver equals brute force in every test
+above; kill and resume gives the same answer on 8 points.
+
+**The result, which needs both kinds:** Bob wins the clique game on 9 points. It rests on the computer check
+plus the hand proofs of Facts 1, 2, 3, 7 and B.
 
 **Taken from someone else:**
 - The problem and Erdős's guess that Bob wins: [erdosproblems.com/778](https://www.erdosproblems.com/778).
@@ -217,23 +352,60 @@ on 9 points.
   [arXiv:2410.18304](https://arxiv.org/abs/2410.18304), and the paper above. Not used here.
 - Saved strategies for 7 and 8 points: [opentron-it-com/erdos-778-certificates](https://github.com/opentron-it-com/erdos-778-certificates). Not used here.
 
-**Guess:** that nobody has published the 9-point answer (I only know I did not find one); the time and size
-of the remaining steps.
+- The danger-score argument (Fact 3) is due to Erdős and Selfridge (1973), and "9 points always hold a blue
+  triangle or a red 4-clique" (Fact A) is the classical Ramsey number R(3,4) = 9. Both are re-proved above
+  rather than taken on trust.
 
-## Still to do before this can be called done
+**Guess:** that nobody has published the 9-point answer. I only know I did not find one.
 
-1. Official 9-point run that saves progress, writes a status line, and resumes after a kill (tested for real on 8 points).
-2. Save Bob's strategy: his reply in every position he can face.
-3. Independent checker in a different language, sharing no code with the solver: start from the empty board,
-   follow every Alice move, confirm no red 4-clique at the end of every line, and recheck every use of Facts 2 to 6 and Fact A.
-4. Corrupt the strategy file on purpose and show the checker rejects it.
+## Limits
+
+- **No human has checked this.** The hand proofs and both programs were written by the same AI. Sharing no
+  code protects against a coding slip, not against one wrong idea repeated in both places. The proofs are
+  short and are written out above so that they can be read and attacked.
+- **The hand proofs are not machine-checked.** Facts 1, 2 and 3 were brute-forced on 5 and 6 points only.
+- **The danger endings lean on Fact 3** and are not all played out (see "The independent checker").
+- **One board size.** This says nothing about 10 points or more, and it does not solve Erdős Problem #778.
+- **"Not published" means "not found by me".**
 
 ## Rerun it
 
-Needs Rust (stable). From the `solver` folder:
+Needs Rust (stable) for the solver and Node.js for the checker. Nothing else. Commands are for a Windows
+terminal opened in this folder.
 
 ```
+# 1. build the solver
+cd solver
 cargo build --release
+cd ..
+
+# 2. the 9-point run:  shortcut game, 9 points, 1 GB table, save every 600 s, into runs\official9
+#    START:
+solver\target\release\clique9.exe run mb 9 27 600 runs\official9
+#    STOP:    press Ctrl+C (closing the window or losing power is also fine)
+#    RESUME:  run the START line again; it prints "resumed: loaded N solved positions"
+#    PROGRESS: type runs\official9\status.txt
+
+# 3. write Bob's strategy file from that run
+solver\target\release\clique9.exe cert 9 27 runs\official9 runs\official9\strategy-9.txt
+
+# 4. check it
+node checker\check.js runs\official9\strategy-9.txt       # the file you just made
+node checker\check.js certificate\strategy-9.txt.gz       # the copy saved in this repo
+node checker\check.js certificate\strategy-9.txt.gz --leafsample=1000   # also replay a sample of danger endings
+node checker\check.js --selftest                          # Facts 1 to 3 by brute force on 5 and 6 points
+node checker\corrupt_test.js                              # break the file 8 ways, expect 8 rejections
+
+# 5. kill-and-resume test on 8 points
+powershell -ExecutionPolicy Bypass -File tests\kill_resume.ps1
+```
+
+The checker prints `PASS` and exits with code 0 only if everything holds; otherwise it prints `REJECTED`
+with the reason and exits with code 1.
+
+Solver tests, from the `solver` folder:
+
+```
 target\release\clique9.exe mb 9 27 120 1        # shortcut game on 9 points, 1 GB table, 120 s limit
 target\release\clique9.exe mb 9 20 300 0        # same, 8 MB table, Fact 6 off
 target\release\clique9.exe full 8 25 600        # full game on 8 points (use 3..8)
@@ -257,3 +429,9 @@ The figures are drawn by `python docs/make_figs.py`.
 | `solver/src/full.rs` | full-game search, used for 3 to 8 points |
 | `solver/src/brute.rs` | brute-force reference, no cuts |
 | `solver/src/main.rs` | command line and tests |
+| `solver/src/run.rs` | long runs: save, resume, status line; writes Bob's strategy file |
+| `certificate/strategy-9.txt.gz` | Bob's strategy on 9 points, 777,658 replies |
+| `checker/check.js` | the independent checker (JavaScript) |
+| `checker/corrupt_test.js` | breaks the strategy on purpose and expects rejections |
+| `tests/kill_resume.ps1` | kill-and-resume test on 8 points |
+| `docs/` | the figures and the script that draws them |

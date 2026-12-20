@@ -62,8 +62,11 @@ impl<'a> FullSearch<'a> {
     /// 1 = Alice wins, 0 = Bob wins, -1 = ran out of budget.
     pub fn search(&mut self, r: u64, b: u64) -> i8 {
         self.nodes += 1;
-        if self.nodes & 0x3ff == 0 && (self.nodes >= self.limit || self.stop.load(Ordering::Relaxed)) {
-            self.aborted = true;
+        if self.nodes & 0x3ff == 0 {
+            crate::tt::PROGRESS.store(self.nodes, Ordering::Relaxed);
+            if self.nodes >= self.limit || self.stop.load(Ordering::Relaxed) {
+                self.aborted = true;
+            }
         }
         if self.aborted {
             return -1;

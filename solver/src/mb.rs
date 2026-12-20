@@ -207,8 +207,11 @@ impl<'a> MbSearch<'a> {
     /// 1 = Maker (Alice) gets a red 4-clique, 0 = Breaker (Bob) stops her, -1 = ran out of budget.
     pub fn search(&mut self, st: &MbState, maker: bool) -> i8 {
         self.nodes += 1;
-        if self.nodes & 0x3ff == 0 && (self.nodes >= self.limit || self.stop.load(Ordering::Relaxed)) {
-            self.aborted = true;
+        if self.nodes & 0x3ff == 0 {
+            crate::tt::PROGRESS.store(self.nodes, Ordering::Relaxed);
+            if self.nodes >= self.limit || self.stop.load(Ordering::Relaxed) {
+                self.aborted = true;
+            }
         }
         if self.aborted {
             return -1;

@@ -3,6 +3,7 @@ mod canon;
 mod full;
 mod geom;
 mod mb;
+mod run;
 mod tt;
 
 use brute::Brute;
@@ -243,10 +244,23 @@ fn main() {
         "selftest-canon" => selftest_canon(num(2, 9) as usize, num(3, 100000), num(4, 1)),
         "full" => run_full(num(2, 8) as usize, num(3, 24) as u32, num(4, 540)),
         "mb" => run_mb(num(2, 8) as usize, num(3, 24) as u32, num(4, 540), num(5, 1) != 0),
+        "run" => run::run(
+            a.get(2).map(|s| s.as_str()).unwrap_or("mb"),
+            num(3, 9) as usize,
+            num(4, 24) as u32,
+            a.get(5).and_then(|s| s.parse().ok()).unwrap_or(600.0),
+            std::path::Path::new(a.get(6).map(|s| s.as_str()).unwrap_or("run")),
+        ),
+        "cert" => run::cert(
+            num(2, 9) as usize,
+            num(3, 24) as u32,
+            std::path::Path::new(a.get(4).map(|s| s.as_str()).unwrap_or("run")),
+            std::path::Path::new(a.get(5).map(|s| s.as_str()).unwrap_or("strategy.txt")),
+        ),
         "test-mb-brute" => test_mb_brute(num(2, 5) as usize),
         "test-full-brute" => test_full_brute(num(2, 5) as usize),
         "test-mb-random" => test_random(num(2, 9) as usize, num(3, 1000), num(4, 1), false),
         "test-full-random" => test_random(num(2, 9) as usize, num(3, 1000), num(4, 1), true),
-        _ => eprintln!("commands: selftest-canon n count seed | full n ttbits secs | mb n ttbits secs dom | test-mb-brute n | test-full-brute n | test-mb-random n count seed | test-full-random n count seed"),
+        _ => eprintln!("commands: run mb|full n ttbits save_every_secs dir | cert n ttbits dir outfile | selftest-canon n count seed | full n ttbits secs | mb n ttbits secs dom | test-mb-brute n | test-full-brute n | test-mb-random n count seed | test-full-random n count seed"),
     }
 }
