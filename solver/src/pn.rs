@@ -12,6 +12,7 @@
 //! change speed, never the result. That also makes it safe to stop, change them, and resume.
 
 use crate::big::{canon, eidx, BGeom, BSearch, BState, MAXN, TT2};
+use crate::combo::{brute_combo, CGeom, CSearch, CState};
 use crate::race::{brute, has_k4, RSearch, RState};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -426,6 +427,9 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
     let finished = AtomicBool::new(false);
     let positions = AtomicU64::new(0);
     let t0 = Instant::now();
+    // mode 2 (combined game) has its own board bookkeeping; `ttmb` is then the table for
+    // positions before Bob's 4-clique and `tt` the table for positions after it.
+    let cg: Option<CGeom> = if cfg.mode == 2 { Some(CGeom::new(g.n)) } else { None };
     std::thread::scope(|sc| {
         for _ in 0..cfg.threads.max(1) {
             sc.spawn(|| {
@@ -433,6 +437,11 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
                 s.wts = cfg.wts;
                 s.pre1 = cfg.pre1;
                 s.pre2 = cfg.pre2;
+                let mut cs = cg.as_ref().map(|cg| {
+                    let mut c = CSearch::new(cg, ttmb, tt, &stop);
+                    c.wts = cfg.wts;
+                    c
+                });
                 loop {
                     let (id, red, blue, alice) = {
                         let mut t = shared.lock().unwrap();
@@ -452,6 +461,37 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
                             t = cv.wait_timeout(t, Duration::from_millis(50)).unwrap().0;
                         }
                     };
+                    if let Some(cs) = cs.as_mut() {
+                        let cst = CState::from_masks(cs.g, red, blue);
+                        let before = cs.nodes;
+                        cs.limit = before.saturating_add(cfg.budget.max(2));
+                        cs.aborted = false;
+                        let v = cs.search(&cst, alice);
+                        cs.limit = u64::MAX;
+                        cs.aborted = false;
+                        positions.fetch_add(cs.nodes - before, Ordering::Relaxed);
+                        if v >= 0 {
+                            shared.lock().unwrap().finish(id, v == 1);
+                        } else if stop.load(Ordering::Relaxed) {
+                            shared.lock().unwrap().give_back(id);
+                        } else {
+                            // not answered within the budget: split it into its replies
+                            let mv = cs.moves(&cst, alice);
+                            let mut kids = Vec::with_capacity(mv.len());
+                            for e in mv {
+                                let mut c = cst.clone();
+                                if alice {
+                                    c.play_red(cs.g, e as usize);
+                                } else {
+                                    c.play_blue(cs.g, e as usize);
+                                }
+                                kids.push((c.red, c.blue, cs.tree_key(&c, !alice)));
+                            }
+                            shared.lock().unwrap().expand(id, &kids);
+                        }
+                        cv.notify_all();
+                        continue;
+                    }
                     let st = RState::from_masks(g, red, blue);
                     let before = s.nodes + s.mb.nodes;
                     let v = if cfg.mode == 1 {
@@ -545,6 +585,8 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
         let state = match (value, cfg.mode) {
             (1, 1) => "ALICE_STOPS_BLUE_4CLIQUE",
             (0, 1) => "BOB_BUILDS_BLUE_4CLIQUE",
+            (1, 2) => "ALICE_WINS_COMBINED",
+            (0, 2) => "BOB_WINS_COMBINED",
             (1, _) => "ALICE_WINS_RACE",
             (0, _) => "BOB_WINS_RACE",
             _ => "stopped",
@@ -574,7 +616,11 @@ pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hou
     let tree_path = dir.join("tree.bin");
     // A folder holds one kind of search; never mix them.
     let mode_path = dir.join("mode.txt");
-    let want = if mode == 1 { "build" } else { "race" };
+    let want = match mode {
+        1 => "build",
+        2 => "combo",
+        _ => "race",
+    };
     let have = std::fs::read_to_string(&mode_path).map(|s| s.trim().to_string()).unwrap_or_else(|_| if tree_path.exists() { "race".to_string() } else { String::new() });
     if !have.is_empty() && have != want {
         eprintln!("STOPPED: this folder holds a '{have}' search, not a '{want}' search. Nothing was changed.");
@@ -595,6 +641,10 @@ pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hou
                 std::process::exit(2);
             }
         }
+    } else if mode == 2 {
+        let cg = CGeom::new(n);
+        let cs = CSearch::new(&cg, &ttmb, &tt, &dummy);
+        Tree::new(n, 0, 0, true, cs.tree_key(&CState::new(&cg), true))
     } else {
         let s = RSearch::new(&g, &tt, &ttmb, &dummy);
         let st = RState::new(&g);
@@ -605,11 +655,17 @@ pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hou
     let who = match (out.value, mode) {
         (1, 1) => "ALICE can stop every blue 4-clique",
         (0, 1) => "BOB can always build a blue 4-clique (moving second)",
+        (1, 2) => "ALICE wins the combined game (Bob cannot force blue 4-clique with no red 5-clique)",
+        (0, 2) => "BOB wins the combined game (blue 4-clique and no red 5-clique)",
         (1, _) => "ALICE wins the race (red 4-clique, no blue 4-clique)",
         (0, _) => "BOB wins the race",
         _ => "undecided (stopped, progress saved)",
     };
-    let name = if mode == 1 { "build-pn" } else { "race-pn" };
+    let name = match mode {
+        1 => "build-pn",
+        2 => "combo-pn",
+        _ => "race-pn",
+    };
     println!(
         "{name} n={n}: {who}  tree={} jobs={} answered={} positions_this_session={} total_time={}s fill={:.4}/{:.4}",
         out.tree_nodes,
@@ -627,6 +683,7 @@ pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hou
 /// Every third position is also stopped half-way, saved, loaded and finished.
 pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, threads: usize, mode: u8) {
     let g = BGeom::new(n);
+    let cg = CGeom::new(n);
     let dummy = AtomicBool::new(false);
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut next = || {
@@ -655,7 +712,11 @@ pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, thr
         let alice = next() & 1 == 0;
         let tt = TT2::new(12);
         let ttmb = TT2::new(12);
-        let key = node_key(&g, &RSearch::new(&g, &tt, &ttmb, &dummy), &RState::from_masks(&g, red, blue), alice, mode);
+        let key = if mode == 2 {
+            CSearch::new(&cg, &ttmb, &tt, &dummy).tree_key(&CState::from_masks(&cg, red, blue), alice)
+        } else {
+            node_key(&g, &RSearch::new(&g, &tt, &ttmb, &dummy), &RState::from_masks(&g, red, blue), alice, mode)
+        };
         let mut cfg = PnCfg { threads, budget: budget + it % 5, pre1: if it % 2 == 0 { 0 } else { 3 + it % 7 }, pre2: if it % 3 == 0 { 0 } else { 2 + it % 9 }, wts: [1 + (it % 3) as u32, 1, 1, 1 + (it % 2) as u32], secs: 600, save_secs: 600, quiet: true, mode };
         let mut tree = Tree::new(n, red, blue, alice, key);
         if it % 3 == 0 {
@@ -672,7 +733,11 @@ pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, thr
         }
         let (out, _) = run_pn(&g, &tt, &ttmb, tree, &cfg, None);
         let mut memo = HashMap::new();
-        let slow = if mode == 1 { brute_build(&g, red, blue, alice, &mut memo) } else { brute(&g, red, blue, alice, &mut memo) };
+        let slow = match mode {
+            1 => brute_build(&g, red, blue, alice, &mut memo),
+            2 => brute_combo(&cg, red, blue, alice, &mut memo),
+            _ => brute(&g, red, blue, alice, &mut memo),
+        };
         if out.value != slow as i8 {
             bad += 1;
             if bad <= 5 {

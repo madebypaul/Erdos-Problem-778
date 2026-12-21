@@ -1,6 +1,7 @@
 mod big;
 mod brute;
 mod canon;
+mod combo;
 mod full;
 mod geom;
 mod mb;
@@ -300,6 +301,25 @@ fn main() {
         ),
         "build-eval" => pn::build_eval(num(2, 10) as usize, a.get(3).map(|s| s.as_str()).unwrap_or(""), num(4, 24) as u32),
         "pn-stat" => pn::pn_stat(num(2, 10) as usize, std::path::Path::new(a.get(3).map(|s| s.as_str()).unwrap_or("run-pn"))),
+        // combo-test <n> <count> <seed> <maxfree> [keep: use only 1 in <keep> of the positions the rules decide at once]
+        "combo-test" => combo::combo_test(num(2, 6) as usize, num(3, 500), num(4, 1), num(5, 12) as usize, num(6, 1)),
+        // combo <n> <prebits> <postbits> <secs>
+        "combo" => combo::combo(num(2, 6) as usize, num(3, 20) as u32, num(4, 20) as u32, num(5, 60)),
+        // combo-pn <n> <dir> <prebits> <threads> <budget> <hours> [postbits wA4 wA5 wB4 wB5 save_secs]
+        "combo-pn" => pn::race_pn(
+            num(2, 10) as usize,
+            std::path::Path::new(a.get(3).map(|s| s.as_str()).unwrap_or("run-combo")),
+            num(8, 24) as u32,
+            num(5, 7) as usize,
+            num(6, 200000),
+            a.get(7).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.1),
+            0,
+            0,
+            [num(9, 1) as u32, num(10, 1) as u32, num(11, 1) as u32, num(12, 1) as u32],
+            num(13, 600),
+            num(4, 24) as u32,
+            2,
+        ),
         "pn-test" => pn::pn_test(num(2, 6) as usize, num(3, 500), num(4, 1), num(5, 12) as usize, num(6, 4), num(7, 2) as usize, num(8, 0) as u8),
         "race-test" => race::race_test(num(2, 6) as usize, num(3, 1000), num(4, 1), num(5, 12) as usize),
         "selftest-canon2" => big::selftest_canon(num(2, 10) as usize, num(3, 100000), num(4, 1)),

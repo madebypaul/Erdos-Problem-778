@@ -552,6 +552,29 @@ The solver is used here only to pick test cases. The checker never asks it anyth
   which keeps that risk low, not zero.
 - It is one piece of the 10-point game, not the 10-point game.
 
+### In progress, nothing checked: can Bob build a blue 4-clique *and* stop every red 5-clique?
+
+**Plain English.** Building a blue 4-clique is not enough: Alice still wins the real 10-point game if she
+gets a red 5-clique. So the next question is a harder game, the "combined game": Bob wins it if the finished
+board has a blue 4-clique and no red 5-clique. If Bob wins the combined game on 10 points, Bob wins the real
+10-point game (red's best is then at most 4, blue's best at least 4, ties go to Bob). If Alice wins the
+combined game, nothing is settled: it only means this road is closed.
+
+**Status: unverified, undecided.** A new solver for this game is in [`solver/src/combo.rs`](solver/src/combo.rs).
+
+| what was run | result |
+|---|---|
+| reuse the saved "Bob builds" strategy and hope it also stops red 5-cliques (two quick probes) | failed both times: that strategy ignores red 5-cliques, so it cannot be reused as it is |
+| new solver against brute force (`combo-test`), 5 to 10 points, about 20,000 positions with up to 15 free lines | 0 mismatches |
+| same through the job-tree search with stop, save and reload (`pn-test ... 2`), 6, 7, 8, 10 points | 0 mismatches |
+| combined game from the empty board on 5, 6, 7, 8, 9 points (`combo`) | Alice wins each (solver only, no checker): Bob cannot do both on these boards. Expected, since on 9 points Alice can already stop every blue 4-clique |
+| combined game on 10 points, one 7.5-minute timing run (`combo-pn`, saved in `runs\combo10-t1`) | **undecided.** 1,105 million positions, 6,837 jobs, 1,448 answered, tree still growing. No estimate of the total can be given from this |
+
+The shortcuts this solver uses (danger scores for both clique sizes, forced replies to threats, skipping
+moves that another move beats) have been tested against brute force as above but are **not yet written out
+as pen-and-paper proofs**, and there is no independent checker for this game yet. Until both exist, anything
+this solver says about 10 points is a guess with evidence, not a result.
+
 ### Sorting these claims
 
 - **Proved on this page (by an AI, not reviewed):** Facts R1, R2 and R3. Also the use of Facts 1 and 2
@@ -610,6 +633,10 @@ solver\target\release\clique9.exe race-pn 10 runs\pn10 26 7 200000 <hours> 20000
 solver\target\release\clique9.exe pn-test 7 400 3 14 5 4 1
 solver\target\release\clique9.exe build-pn 10 runs\build10 27 7 200000 <hours>    # START and RESUME; STOP and PROGRESS as above, in runs\build10
 solver\target\release\clique9.exe pn-stat 10 runs\build10                       # what a saved run has answered so far
+#    the combined game (blue 4-clique and no red 5-clique), in progress: tests, then the 10-point run
+solver\target\release\clique9.exe combo-test 8 1000 5 14 20
+solver\target\release\clique9.exe pn-test 7 400 3 14 5 4 2
+solver\target\release\clique9.exe combo-pn 10 runs\combo10 28 7 200000 <hours> 25   # START and RESUME; STOP and PROGRESS as above, in runs\combo10
 
 # 7. the checked 10-point result: Bob always builds a blue 4-clique
 #    (needs the finished build-pn run from step 6; on this laptop it took about 8.5 minutes of search)
