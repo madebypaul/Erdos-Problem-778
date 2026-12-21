@@ -619,7 +619,7 @@ impl<'a> BSearch<'a> {
     }
 
     #[inline]
-    fn dominated(&self, st: &BState, e: usize, fl: u64) -> bool {
+    pub fn dominated(&self, st: &BState, e: usize, fl: u64) -> bool {
         let c = st.cnt[e];
         if c as usize > self.g.n - 3 {
             return false; // two lines share at most n-3 four-cliques

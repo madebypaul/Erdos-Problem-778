@@ -11,8 +11,12 @@
 >
 > This is about **one board size**. It does not solve Erdős Problem #778.
 >
-> **10 points and beyond: still OPEN.** Work in progress is in "Beyond 9 points" near the bottom.
-> Nothing in that section is checked yet.
+> **10 points: one piece CHECKED on 20 December 2026, the game itself still OPEN.** Checked (same meaning
+> of "checked" as above): on 10 points Bob, moving second, can always complete a blue 4-clique. So Alice can
+> never win 4 against 3 there; she would need a red 5-clique. Whether she can get one is not known, so who
+> wins on 10 points is still open. Details are in "Beyond 9 points" near the bottom.
+>
+> **11 points and beyond: OPEN.** Nothing here solves Erdős Problem #778.
 
 Work by Claude (an AI model), run on the repo owner's laptop (i5-13420H, 16 GB, no graphics card).
 Everything below can be rerun; the commands are at the bottom.
@@ -371,11 +375,13 @@ plus the hand proofs of Facts 1, 2, 3, 7 and B.
 - **One board size.** This says nothing about 10 points or more, and it does not solve Erdős Problem #778.
 - **"Not published" means "not found by me".**
 
-## Beyond 9 points: work in progress (nothing here is checked yet)
+## Beyond 9 points: work in progress (one result checked, the rest not)
 
 **Short version.** The 9-point trick does not carry over to 10 points, so 10 points needs a harder search.
-That search is built and tested but has not given an answer yet. 10 points is open. Bigger boards are open.
-Erdős Problem #778 is not solved.
+One piece is now done and checked: **on 10 points Bob can always build a blue 4-clique of his own**, even
+though he moves second. So Alice cannot win 10 points with a 4-clique against a triangle. Her only way left
+is a red 5-clique, and nobody knows yet whether she can force one while Bob builds. 10 points is still open.
+Bigger boards are open. Erdős Problem #778 is not solved.
 
 - **Is 10 points still open?** I searched again on 20 December 2026 and found no published answer.
   Same caveat as before: "not found", not "does not exist".
@@ -420,8 +426,10 @@ against a blue 4-clique. So the two possible answers on 10 points lead to differ
   9-point result. It would still leave every other board size open.
 - *Bob wins the race* → a second stage is needed (5-cliques) before anything can be said about the real game.
 
-**Guess:** Bob wins the race on 10 points (I would put Alice's chances at roughly one in five). This is a
-hunch from how the searches behave, nothing more.
+**Update, 20 December 2026: Bob wins the race on 10 points.** This is no longer a guess. It follows from
+the checked "Bob builds" result below together with Fact R3. So the second branch is the live one: the
+5-clique stage is what is left for 10 points. (Before the run I had written here, as a guess, that Bob wins
+the race, with Alice's chances at roughly one in five.)
 
 ### What has been run
 
@@ -441,6 +449,12 @@ hunch from how the searches behave, nothing more.
 | "Bob builds" game (see below): job-tree search against brute force, 1,900 random positions on 5 to 8 points, 634 of them saved, reloaded and continued | 0 mismatches |
 | "Bob builds" game on 7, 8, 9 points from the empty board | Alice can stop every blue 4-clique (on 9 points this agrees with `mb2 9 24 250 0`) |
 | "Bob builds" game on 10 points, 8 minutes on 7 cores (timing run) | **undecided.** 1,467 million positions, 9,461 jobs, 2,384 answered (2,040 for Bob, 344 for Alice). The search's own "how far from a Bob proof" number fell from 36 to 19; the Alice one rose to 1,174 |
+| "Bob builds" game on 10 points, same run resumed from its save (`runs\build10a`) | **Bob builds a blue 4-clique.** Answer came about a minute after the resume. Last status line: 504 s of search in all, 10,628 jobs, 2,615 answered, 199,014,737 positions in the last session (about 1,666 million with the timing run) |
+| cross-check with the plain search, `mb2 10 27 540 0` (blocker first) | undecided after 540 s and 647,777,280 positions: neither confirms nor contradicts |
+| write Bob's strategy file from the saved tree (`build-cert`) | done in 141 s, no failures: 107,558 positions with Alice to move, 115,291 stored replies. 278 replies came from the tree, 115,013 from fresh small searches (biggest one 67 million positions) |
+| independent checker self-test (`check10.js --selftest`) | PASS: relabelling on 200,000 random 10-point positions, 0 mismatches; the two borrowed facts and both threat rules by brute force on every 5-point and 6-point colouring (14,407,956 colourings, either player to move), 0 counterexamples |
+| **independent checker on the 10-point strategy file** | **PASS** in 39 s, 136 MB. 107,558 positions with Alice to move, 2,897,464 Alice moves followed: Bob finishes at once 397,135 times, wins by threats only 2,096,394 times, uses a stored reply 403,935 times. All 115,291 stored replies used. Every count equals the solver's |
+| corruption test (`corrupt_test10.js`) | PASS: untouched file accepted, 14 of 14 broken copies rejected (details below) |
 
 **The "Bob builds" game (a simpler question tried first).** Forget red 4-cliques: Bob wins this game if a
 blue 4-clique ever appears, Alice wins if it never does. Alice still moves first.
@@ -460,13 +474,96 @@ with a fixed budget to 7 cores, and always works where an answer looks closest. 
 10 minutes, so a run of days can be stopped and resumed. Only exact answers are stored, so settings can be
 changed between resumes.
 
+### Checked: on 10 points Bob can always build a blue 4-clique
+
+**The claim.** 10 points, 45 lines. Alice colours first, then they take turns. Whatever Alice does, even
+if she does nothing but block, Bob can make sure a blue 4-clique appears.
+
+**What it gives.**
+
+- Bob wins the race on 10 points (Fact R3).
+- In the real 10-point game Bob can always end with a blue 4-clique. So a red 4-clique is never enough for
+  Alice. She needs a red 5-clique.
+
+**What it does not give.** It does not say Bob wins the 10-point game. This strategy only builds; it does
+not watch for red 5-cliques. The next stage is the question "can Bob get a blue 4-clique *and* keep Alice
+from a red 5-clique?" (there are 252 possible 5-cliques). That is open. And none of this is #778.
+
+**The strategy file.** `certificate/strategy-10-bob-builds.txt.gz`, 115,291 lines of the form
+`<45 digits> <reply>`. The digits are a position with Bob to move: one digit per line, 0 free, 1 red,
+2 blue. The line joining points i < j (points numbered 0 to 9) is line number j(j−1)/2 + i. The reply is
+the line Bob colours. Here Bob is the builder, so a 4-clique is *live* if it has no red line. Positions are
+stored tidied: every line that is in no live 4-clique is shown red. Only positions that need thought are
+stored. Two kinds are left out because the checker works them out itself:
+
+- *Bob finishes at once:* some 4-clique has five blue lines and the sixth is free. Call that a **threat**.
+- *Bob wins by threats only:* Bob colours a line that makes a threat, Alice has to take the sixth line,
+  Bob makes the next threat, and so on, until one of his moves makes two threats with different sixth
+  lines. Alice can only take one of them.
+
+**How the checker works** (`checker/check10.js`, JavaScript, no code shared with the solver). It starts
+from the empty board with Alice to move and keeps a list of positions still to do. For each one it tries
+**every** free line for Alice. After each Alice move it needs one of three things:
+
+1. Bob has a threat on the board. He completes it.
+2. Bob wins by threats only. The checker finds the chain of moves itself and plays it out.
+3. The position (tidied, points renumbered into a standard order) is in the file. The checker plays the
+   stored reply. If that completes a blue 4-clique, done. If not, the new position goes on the list, unless
+   it was already there.
+
+If none of the three holds, or a stored reply is not a free line, or the file is malformed or lists a
+position twice, it prints `REJECTED`. It prints `PASS` only when the list is empty. Every Bob move adds a
+blue line and the board has 45 lines, so every line of play ends, and it can only end in a blue 4-clique.
+
+**What the checker leans on.**
+
+- *Renumbering the points does not change who wins.* Clear from the rules. The renumbering code is tested
+  on 200,000 random 10-point positions against shuffled copies of themselves: 0 mismatches.
+- *Tidying does not change who wins.* This is Fact 2(ii) with the roles swapped: Bob is the builder and
+  moves second, Alice is the blocker. The proofs of Facts 1 and 2 are written for "a player P" and "the same
+  player to move" and never use which colour builds or who starts, so they carry over. To be safe the
+  checker's self-test also tries it by brute force on every 5-point and 6-point colouring with either
+  player to move: 12,313,618 positions with at least one line to tidy, 0 where the winner changes.
+- *The two threat rules* are actual play, not borrowed facts. The self-test still compares them with brute
+  force: 1,224,817 positions with a threat on the board and 529,355 won by threats only, Bob wins all.
+
+**Breaking it on purpose** (`checker/corrupt_test10.js`). The untouched file is accepted. 14 broken copies
+are all rejected: a reply changed to an already coloured line; one reply deleted; a red line turned blue
+inside a stored position; a blue line removed from one; the last 5,000 replies missing; the file cut in the
+middle of a line; only the heading left; Bob's very first reply changed; a reply changed in the position
+with the fewest free lines; a position listed twice; and four copies where a reply is swapped for a move
+that loses.
+
+*One thing went wrong on the way, told here as it happened.* The first version of this test swapped a
+reply in the middle of the file for another free line, and the checker **accepted** that copy. I did not
+know whether the checker was too soft or the copy was not really broken. So I asked the solver as a
+referee (`build-eval`). In that position Bob wins after any of his 26 possible replies. The copy was not
+broken and the checker was right to accept it. It stays in the test as a case that is "not counted". To
+get copies that really are broken, the solver was asked about four other stored positions; in each it
+names replies after which Alice can stop Bob (15, 16, 18 and 9 such replies; the stored reply is always
+among the winning ones). One losing reply was written into each copy, and the checker rejected all four.
+The solver is used here only to pick test cases. The checker never asks it anything.
+
+**Weak points.**
+
+- No human has reviewed the swapped-role argument or either program.
+- Solver and checker were written by the same AI. They share no code, but they could share a wrong idea
+  of the rules. The rules of this small game are simple (what a line is, what a 4-clique is, who moves),
+  which keeps that risk low, not zero.
+- It is one piece of the 10-point game, not the 10-point game.
+
 ### Sorting these claims
 
-- **Proved on this page (by an AI, not reviewed):** Facts R1 and R2.
-- **My solver only, unverified:** everything in the table above. Nothing here has an independent checker yet.
+- **Proved on this page (by an AI, not reviewed):** Facts R1, R2 and R3. Also the use of Facts 1 and 2
+  with the roles swapped (see "What the checker leans on").
+- **Checked by computer (two unrelated programs agree, anyone can rerun both, no human review):** on 10
+  points Bob, moving second, can always complete a blue 4-clique. With Fact R3: Bob wins the race on 10
+  points, and Alice needs a red 5-clique to win the real 10-point game.
+- **My solver only, unverified:** everything else in the table above. In particular "Alice, moving first,
+  can force a red 4-clique on 10 points" has no saved strategy and no independent check.
 - **Taken from someone else:** if Alice wins on some n ≥ 8 then Bob wins on n+1, n+2, n+3
   (Malekshahian and Spiro, [arXiv:2410.18304](https://arxiv.org/abs/2410.18304)). Not re-proved, not used.
-- **Guess:** who wins the race on 10 points.
+- **Guess:** Bob also wins the real game on 10 points. A hunch only; the 5-clique stage has not been run.
 
 ## Rerun it
 
@@ -513,6 +610,15 @@ solver\target\release\clique9.exe race-pn 10 runs\pn10 26 7 200000 <hours> 20000
 solver\target\release\clique9.exe pn-test 7 400 3 14 5 4 1
 solver\target\release\clique9.exe build-pn 10 runs\build10 27 7 200000 <hours>    # START and RESUME; STOP and PROGRESS as above, in runs\build10
 solver\target\release\clique9.exe pn-stat 10 runs\build10                       # what a saved run has answered so far
+
+# 7. the checked 10-point result: Bob always builds a blue 4-clique
+#    (needs the finished build-pn run from step 6; on this laptop it took about 8.5 minutes of search)
+solver\target\release\clique9.exe build-cert 10 runs\build10 runs\build10\strategy-10-bob-builds.txt   # write Bob's strategy file, about 2.5 minutes
+node checker\check10.js runs\build10\strategy-10-bob-builds.txt        # the file you just made
+node checker\check10.js certificate\strategy-10-bob-builds.txt.gz      # the copy saved in this repo, about 40 s
+node checker\check10.js --selftest                                     # borrowed facts by brute force on 5 and 6 points, about 25 s
+node checker\corrupt_test10.js                                         # 14 broken copies, expect 14 rejections, about 2.5 minutes
+solver\target\release\clique9.exe build-eval 10 <45 digits>            # referee: which Bob replies win in one stored position
 ```
 
 The checker prints `PASS` and exits with code 0 only if everything holds; otherwise it prints `REJECTED`
@@ -547,10 +653,13 @@ The figures are drawn by `python docs/make_figs.py`.
 | `solver/src/run.rs` | long runs: save, resume, status line; writes Bob's strategy file |
 | `solver/src/big.rs` | blocking-game search for up to 11 points (work in progress) |
 | `solver/src/race.rs` | race-game search (work in progress) |
-| `solver/src/pn.rs` | job tree for the race game: many small searches, save and resume (work in progress) |
+| `solver/src/pn.rs` | job tree for the race game and the "Bob builds" game: many small searches, save and resume; writes the 10-point strategy file |
 | `certificate/strategy-9.txt.gz` | Bob's strategy on 9 points, 777,658 replies |
-| `checker/check.js` | the independent checker (JavaScript) |
-| `checker/corrupt_test.js` | breaks the strategy on purpose and expects rejections |
+| `certificate/strategy-10-bob-builds.txt.gz` | Bob's strategy for building a blue 4-clique on 10 points, 115,291 replies |
+| `checker/check.js` | the independent checker for 9 points (JavaScript) |
+| `checker/corrupt_test.js` | breaks the 9-point strategy on purpose and expects rejections |
+| `checker/check10.js` | the independent checker for the 10-point "Bob builds" result (JavaScript) |
+| `checker/corrupt_test10.js` | breaks the 10-point strategy on purpose and expects rejections |
 | `tests/kill_resume.ps1` | kill-and-resume test on 8 points |
 | `tests/kill_resume_pn.ps1` | kill-and-resume test of the job-tree search on 9 points |
 | `docs/` | the figures and the script that draws them |

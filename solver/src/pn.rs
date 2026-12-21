@@ -11,9 +11,9 @@
 //! answers of the child positions), so budgets, move-ordering weights and thread counts only
 //! change speed, never the result. That also makes it safe to stop, change them, and resume.
 
-use crate::big::{BGeom, TT2};
+use crate::big::{canon, eidx, BGeom, BSearch, BState, MAXN, TT2};
 use crate::race::{brute, has_k4, RSearch, RState};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -748,4 +748,286 @@ pub fn pn_stat(n: usize, dir: &Path) {
         i = best;
     }
     println!("next path: {line}");
+}
+
+// ---------------------------------------------------------------- saving Bob's strategy
+
+/// "Bob builds" game, Bob (the maker in `st`) to move: can he win using threats only?
+/// A threat is a blue line that leaves some 4-clique with five blue lines and its sixth line
+/// free. Alice has to take that sixth line at once, so every reply of hers is forced.
+fn vcf(g: &BGeom, st: &BState, memo: &mut HashMap<(u64, u64), bool>) -> bool {
+    if st.won || st.n5 > 0 {
+        return true;
+    }
+    if st.n4 == 0 {
+        return false;
+    }
+    if let Some(&v) = memo.get(&(st.red, st.blue)) {
+        return v;
+    }
+    let mut cand = 0u64;
+    for k in 0..g.nk4 {
+        if st.rc[k] == 4 && st.is_alive(k) {
+            cand |= g.k4_mask[k] & !st.red;
+        }
+    }
+    let mut res = false;
+    while cand != 0 {
+        let e = cand.trailing_zeros() as usize;
+        cand &= cand - 1;
+        let mut c = st.clone();
+        c.play_red(g, e);
+        let mut th = 0u64;
+        for &k in &g.edge_k4[e][..g.ek_len] {
+            let k = k as usize;
+            if c.rc[k] == 5 && c.is_alive(k) {
+                th |= g.k4_mask[k] & !c.red;
+            }
+        }
+        if th.count_ones() >= 2 {
+            res = true;
+            break;
+        }
+        c.play_blue(g, th.trailing_zeros() as usize);
+        if vcf(g, &c, memo) {
+            res = true;
+            break;
+        }
+    }
+    memo.insert((st.red, st.blue), res);
+    res
+}
+
+/// Lines that matter with Bob's kept blue, every line in no live 4-clique painted red, relabelled.
+fn norm(g: &BGeom, st: &BState, lab: &mut [u8; MAXN]) -> (u64, u64) {
+    canon(g.n, st.red & st.live_edges, g.all & !st.live_edges, lab)
+}
+
+/// build-cert <n> <run dir> <out file or -> [ttbits] [vcf 0/1] [seconds]
+/// Walks every move Alice could make against the strategy the finished "Bob builds" search
+/// found and writes one line per position where Bob needs to be told his reply:
+///   <digits, one per line of the board: 0 free, 1 red, 2 blue> <Bob's reply>
+/// No entry is written where Bob can finish a blue 4-clique at once or (vcf=1) wins by threats only.
+pub fn build_cert(n: usize, dir: &Path, out: Option<&Path>, bits: u32, use_vcf: bool, secs: u64) {
+    let g = BGeom::new(n);
+    let tree = match Tree::load(&dir.join("tree.bin"), n) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("{e}");
+            std::process::exit(1);
+        }
+    };
+    if tree.nodes[0].dn != 0 {
+        println!("the saved search does not say Bob wins (root pn={} dn={})", tree.nodes[0].pn, tree.nodes[0].dn);
+        std::process::exit(1);
+    }
+    let mut ends = [(0usize, 0usize); 64];
+    for j in 1..n {
+        for i in 0..j {
+            ends[eidx(i, j)] = (i, j);
+        }
+    }
+    let tt = TT2::new(bits);
+    let stop = AtomicBool::new(false);
+    let mut s = BSearch::new(&g, &tt, &stop);
+    let t0 = Instant::now();
+    let mut seen: HashSet<(u64, u64)> = HashSet::new();
+    let mut entries: HashMap<(u64, u64), u8> = HashMap::new();
+    let mut memo: HashMap<(u64, u64), bool> = HashMap::new();
+    let mut stack: Vec<(u64, u64)> = vec![(0, 0)];
+    seen.insert((0, 0));
+    let (mut done, mut imm, mut nv, mut by_tree, mut by_search, mut hard, mut snodes) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut maxsearch = 0u64;
+    let mut lab = [0u8; MAXN];
+    let mut finished = true;
+    while let Some((mk, bl)) = stack.pop() {
+        if done & 0x3ff == 0 && t0.elapsed().as_secs() >= secs {
+            stack.push((mk, bl));
+            finished = false;
+            break;
+        }
+        done += 1;
+        if done % 200_000 == 0 {
+            eprintln!("  {}s alice_positions={done} waiting={} entries={} tree={by_tree} search={by_search}", t0.elapsed().as_secs(), stack.len(), entries.len());
+        }
+        let p = BState::from_masks(&g, mk, bl);
+        let fl = p.live_edges & !p.red;
+        if fl == 0 {
+            println!("FAILED: Alice to move, no blue 4-clique and none possible any more: maker={mk:x} blocker={bl:x}");
+            std::process::exit(1);
+        }
+        let mut t = fl;
+        while t != 0 {
+            let f = t.trailing_zeros() as usize;
+            t &= t - 1;
+            let mut q = p.clone();
+            q.play_blue(&g, f);
+            if q.n5 > 0 {
+                imm += 1;
+                continue;
+            }
+            if use_vcf {
+                memo.clear();
+                if vcf(&g, &q, &mut memo) {
+                    nv += 1;
+                    continue;
+                }
+            }
+            let (nr, nb) = (q.red & q.live_edges, g.all & !q.live_edges);
+            let (cr, cb) = canon(n, nr, nb, &mut lab);
+            if entries.contains_key(&(cr, cb)) {
+                continue;
+            }
+            let mut pos = [0usize; MAXN];
+            for k in 0..n {
+                pos[lab[k] as usize] = k;
+            }
+            let (mut xr, mut xb) = (0u64, 0u64);
+            for x in 0..g.m {
+                let y = eidx(pos[ends[x].0], pos[ends[x].1]);
+                xr |= (nr >> x & 1) << y;
+                xb |= (nb >> x & 1) << y;
+            }
+            assert_eq!((xr, xb), (cr, cb), "relabelling does not match");
+            // Bob's reply: first from the saved search tree, otherwise by searching
+            let ql = q.live_edges & !q.red;
+            let mut best = usize::MAX;
+            let mut u = ql;
+            while u != 0 {
+                let e = u.trailing_zeros() as usize;
+                u &= u - 1;
+                let mut c = q.clone();
+                c.play_red(&g, e);
+                let key = norm(&g, &c, &mut lab);
+                if let Some(&i) = tree.map.get(&key) {
+                    let nd = &tree.nodes[i as usize];
+                    if nd.alice && nd.dn == 0 {
+                        best = e;
+                        break;
+                    }
+                }
+            }
+            if best != usize::MAX {
+                by_tree += 1;
+            } else {
+                s.nodes = 0;
+                s.aborted = false;
+                s.limit = 2_000_000_000;
+                let v = s.solve_pos(&q, true);
+                if v != 1 {
+                    println!("FAILED: search says {} for a position Bob should win: maker={:x} blocker={:x}", if v == 0 { "Alice stops him" } else { "too hard" }, q.red, q.blue);
+                    std::process::exit(1);
+                }
+                let mut order: Vec<(bool, u16, usize)> = Vec::new();
+                let mut u = ql;
+                while u != 0 {
+                    let e = u.trailing_zeros() as usize;
+                    u &= u - 1;
+                    order.push((s.dominated(&q, e, ql), u16::MAX - q.w[e], e));
+                }
+                order.sort();
+                for &(_, _, e) in &order {
+                    let mut c = q.clone();
+                    c.play_red(&g, e);
+                    if s.solve_pos(&c, false) == 1 {
+                        best = e;
+                        break;
+                    }
+                }
+                if best == usize::MAX {
+                    println!("FAILED: no winning reply found: maker={:x} blocker={:x}", q.red, q.blue);
+                    std::process::exit(1);
+                }
+                by_search += 1;
+                snodes += s.nodes;
+                maxsearch = maxsearch.max(s.nodes);
+                if s.nodes > 1_000_000 {
+                    hard += 1;
+                }
+            }
+            let ce = eidx(pos[ends[best].0], pos[ends[best].1]);
+            entries.insert((cr, cb), ce as u8);
+            let mut c = q.clone();
+            c.play_red(&g, best);
+            if c.won {
+                continue;
+            }
+            let key = norm(&g, &c, &mut lab);
+            if seen.insert(key) {
+                stack.push(key);
+            }
+        }
+    }
+    println!(
+        "{} after {}s: alice_positions={done} waiting={} entries={} bob_finishes_at_once={imm} bob_wins_by_threats={nv} reply_from_tree={by_tree} reply_from_search={by_search} search_positions={snodes} biggest_search={maxsearch} searches_over_1M={hard}",
+        if finished { "DONE" } else { "STOPPED (time cap)" },
+        t0.elapsed().as_secs(),
+        stack.len(),
+        entries.len()
+    );
+    if !finished {
+        std::process::exit(2);
+    }
+    if let Some(out) = out {
+        let mut keys: Vec<(u64, u64)> = entries.keys().copied().collect();
+        keys.sort();
+        let f = std::fs::File::create(out).expect("cannot create the output file");
+        let mut w = std::io::BufWriter::new(f);
+        writeln!(w, "# Bob's strategy for the \"Bob builds\" game on {n} points (Bob = blue, moves second).").unwrap();
+        writeln!(w, "# Each line: one digit per line of the board (0 free, 1 red, 2 blue), then Bob's reply.").unwrap();
+        writeln!(w, "# The line joining points i<j is number j*(j-1)/2+i. Lines in no 4-clique free of red are shown red.").unwrap();
+        writeln!(w, "# No entry where Bob can finish a blue 4-clique at once{}.", if use_vcf { " or wins by threats only" } else { "" }).unwrap();
+        writeln!(w, "# entries={} threats_rule={}", keys.len(), use_vcf as u8).unwrap();
+        for (cr, cb) in keys {
+            let d: String = (0..g.m).map(|e| if cr >> e & 1 != 0 { '2' } else if cb >> e & 1 != 0 { '1' } else { '0' }).collect();
+            writeln!(w, "{d} {}", entries[&(cr, cb)]).unwrap();
+        }
+        w.flush().unwrap();
+        println!("wrote {}", out.display());
+    }
+}
+
+/// "Bob builds" game, Bob to move in the given position (digits: 0 free, 1 red, 2 blue):
+/// for every free line, does Bob still win after colouring it? Only used to pick test cases
+/// for the checker's corruption test (a reply the solver says loses must be rejected there).
+pub fn build_eval(n: usize, digits: &str, bits: u32) {
+    let g = BGeom::new(n);
+    let m = n * (n - 1) / 2;
+    let d = digits.as_bytes();
+    if d.len() != m {
+        println!("need {m} digits");
+        std::process::exit(2);
+    }
+    let (mut mk, mut bl) = (0u64, 0u64);
+    for e in 0..m {
+        match d[e] {
+            b'2' => mk |= 1 << e,
+            b'1' => bl |= 1 << e,
+            _ => {}
+        }
+    }
+    let tt = TT2::new(bits);
+    let stop = AtomicBool::new(false);
+    let mut s = BSearch::new(&g, &tt, &stop);
+    s.limit = 2_000_000_000;
+    let q = BState::from_masks(&g, mk, bl);
+    let (mut win, mut lose, mut unk) = (Vec::new(), Vec::new(), Vec::new());
+    for e in 0..m {
+        if ((mk | bl) >> e) & 1 != 0 {
+            continue;
+        }
+        let mut c = q.clone();
+        c.play_red(&g, e);
+        s.nodes = 0;
+        s.aborted = false;
+        let v = if c.won { 1 } else { s.solve_pos(&c, false) };
+        match v {
+            1 => win.push(e),
+            0 => lose.push(e),
+            _ => unk.push(e),
+        }
+    }
+    println!("bob_wins_after={:?}", win);
+    println!("alice_stops_him_after={:?}", lose);
+    println!("undecided={:?}", unk);
 }
