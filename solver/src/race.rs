@@ -506,7 +506,7 @@ pub fn race(n: usize, bits: u32, secs: u64, wts: [u32; 4], pre2: u64) {
 
 // ------------------------------------------------------------------ slow reference solver
 
-fn has_k4(g: &BGeom, m: u64) -> bool {
+pub(crate) fn has_k4(g: &BGeom, m: u64) -> bool {
     (0..g.nk4).any(|k| g.k4_mask[k] & !m == 0)
 }
 

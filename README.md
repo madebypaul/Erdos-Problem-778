@@ -437,7 +437,22 @@ hunch from how the searches behave, nothing more.
 | job-tree search against brute force, 12,500 random positions on 5 to 8 points, 4,169 of them saved, reloaded and continued | 0 mismatches |
 | job-tree search on 7, 8, 9 points from the empty board | Bob wins the race |
 | kill-and-resume test of the job-tree search on 9 points | PASS: killed mid-run, resumed from the save, same answer; stop-file also works |
-| job-tree search on 10 points | **not run yet** |
+| job-tree search on 10 points, race game, 8 minutes on 7 cores (timing run) | **undecided.** 2,133 million positions, 12,905 jobs, 2,393 of them answered: every answered one is a win for Bob, none for Alice. No trustworthy time estimate yet |
+| "Bob builds" game (see below): job-tree search against brute force, 1,900 random positions on 5 to 8 points, 634 of them saved, reloaded and continued | 0 mismatches |
+| "Bob builds" game on 7, 8, 9 points from the empty board | Alice can stop every blue 4-clique (on 9 points this agrees with `mb2 9 24 250 0`) |
+| "Bob builds" game on 10 points, 8 minutes on 7 cores (timing run) | **undecided.** 1,467 million positions, 9,461 jobs, 2,384 answered (2,040 for Bob, 344 for Alice). The search's own "how far from a Bob proof" number fell from 36 to 19; the Alice one rose to 1,174 |
+
+**The "Bob builds" game (a simpler question tried first).** Forget red 4-cliques: Bob wins this game if a
+blue 4-clique ever appears, Alice wins if it never does. Alice still moves first.
+
+- **Fact R3.** If Bob wins the "Bob builds" game on n points, then Bob wins the race game on n points.
+  *Proof.* Bob plays his building strategy; the final picture has a blue 4-clique, so Alice has not won the
+  race. ∎ In the real game Alice would then need a red 5-clique to win.
+- If instead Alice wins it, nothing follows directly: she can stop the blue 4-clique when she does nothing
+  else, but in the race she must also build her own.
+
+It is a plain blocking game, so each small search is much cheaper than in the race game. `pn-stat` prints
+how many positions of a saved run are answered, per number of coloured lines.
 
 **Why a job tree.** The plain race search dives deep into one line of play and can sit there for hours.
 The job-tree search (a proof-number search) keeps a tree of positions in memory, hands out small searches
@@ -494,6 +509,10 @@ powershell -ExecutionPolicy Bypass -File tests\kill_resume_pn.ps1
 solver\target\release\clique9.exe race-pn 10 runs\pn10 26 7 200000 <hours> 20000 20000 2 1 1 2
 #    STOP:     make an empty file runs\pn10\STOP   (Ctrl+C or power loss is also fine: at most 10 minutes are lost)
 #    PROGRESS: type runs\pn10\status.txt
+#    the "Bob builds" game: test against brute force (last number 1 = this game), then the 10-point run
+solver\target\release\clique9.exe pn-test 7 400 3 14 5 4 1
+solver\target\release\clique9.exe build-pn 10 runs\build10 27 7 200000 <hours>    # START and RESUME; STOP and PROGRESS as above, in runs\build10
+solver\target\release\clique9.exe pn-stat 10 runs\build10                       # what a saved run has answered so far
 ```
 
 The checker prints `PASS` and exits with code 0 only if everything holds; otherwise it prints `REJECTED`

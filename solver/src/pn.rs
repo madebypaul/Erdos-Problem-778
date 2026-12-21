@@ -12,7 +12,7 @@
 //! change speed, never the result. That also makes it safe to stop, change them, and resume.
 
 use crate::big::{BGeom, TT2};
-use crate::race::{brute, RSearch, RState};
+use crate::race::{brute, has_k4, RSearch, RState};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -326,6 +326,59 @@ pub struct PnCfg {
     /// seconds between progress saves
     pub save_secs: u64,
     pub quiet: bool,
+    /// 0 = the race game. 1 = the "Bob builds" game: Bob wins if a blue 4-clique appears,
+    /// Alice wins if it never does (red 4-cliques do not matter).
+    pub mode: u8,
+}
+
+/// Table key of a position in the chosen game.
+fn node_key(g: &BGeom, s: &RSearch, st: &RState, alice: bool, mode: u8) -> (u64, u64) {
+    if mode == 1 {
+        s.mb.key(&st.blue_maker(g), !alice)
+    } else {
+        s.key(st, alice)
+    }
+}
+
+/// "Bob builds" game: the lines that can still be part of a blue 4-clique.
+fn build_moves(g: &BGeom, st: &RState) -> Vec<u8> {
+    let mut v = Vec::new();
+    if st.blue_won {
+        return v;
+    }
+    let mut t = g.all & !(st.red | st.blue);
+    while t != 0 {
+        let e = t.trailing_zeros() as usize;
+        t &= t - 1;
+        if st.cb[e] > 0 {
+            v.push(e as u8);
+        }
+    }
+    v
+}
+
+/// Slow, obviously-correct solver for the "Bob builds" game (tests only). true = Alice wins.
+fn brute_build(g: &BGeom, red: u64, blue: u64, alice: bool, memo: &mut HashMap<(u64, u64, bool), bool>) -> bool {
+    let free = g.all & !(red | blue);
+    if free == 0 {
+        return !has_k4(g, blue);
+    }
+    if let Some(&v) = memo.get(&(red, blue, alice)) {
+        return v;
+    }
+    let mut res = !alice;
+    let mut t = free;
+    while t != 0 {
+        let e = t.trailing_zeros();
+        t &= t - 1;
+        let v = if alice { brute_build(g, red | 1 << e, blue, false, memo) } else { brute_build(g, red, blue | 1 << e, true, memo) };
+        if v == alice {
+            res = alice;
+            break;
+        }
+    }
+    memo.insert((red, blue, alice), res);
+    res
 }
 
 pub struct PnOut {
@@ -401,9 +454,21 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
                     };
                     let st = RState::from_masks(g, red, blue);
                     let before = s.nodes + s.mb.nodes;
-                    s.budget_end = before.saturating_add(cfg.budget.max(2));
-                    s.aborted = false;
-                    let v = s.search(&st, alice);
+                    let v = if cfg.mode == 1 {
+                        let bs = st.blue_maker(g);
+                        s.mb.limit = s.mb.nodes.saturating_add(cfg.budget.max(2));
+                        let r = s.mb.solve_pos(&bs, !alice);
+                        s.mb.limit = u64::MAX;
+                        match r {
+                            1 => 0,
+                            0 => 1,
+                            _ => -1,
+                        }
+                    } else {
+                        s.budget_end = before.saturating_add(cfg.budget.max(2));
+                        s.aborted = false;
+                        s.search(&st, alice)
+                    };
                     s.aborted = false;
                     s.mb.aborted = false;
                     positions.fetch_add(s.nodes + s.mb.nodes - before, Ordering::Relaxed);
@@ -411,12 +476,13 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
                         shared.lock().unwrap().finish(id, v == 1);
                     } else if stop.load(Ordering::Relaxed) {
                         shared.lock().unwrap().give_back(id);
-                    } else if s.moves(&st, alice).is_empty() {
+                    } else if (if cfg.mode == 1 { build_moves(g, &st) } else { s.moves(&st, alice) }).is_empty() {
                         // No line can complete a 4-clique for anyone any more: the result is
                         // already on the board.
-                        shared.lock().unwrap().finish(id, st.red_won && !st.blue_won);
+                        let a = if cfg.mode == 1 { !st.blue_won } else { st.red_won && !st.blue_won };
+                        shared.lock().unwrap().finish(id, a);
                     } else {
-                        let mv = s.moves(&st, alice);
+                        let mv = if cfg.mode == 1 { build_moves(g, &st) } else { s.moves(&st, alice) };
                         let mut kids = Vec::with_capacity(mv.len());
                         for e in mv {
                             let mut c = st.clone();
@@ -425,7 +491,7 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
                             } else {
                                 c.play_blue(g, e as usize);
                             }
-                            kids.push((c.red, c.blue, s.key(&c, !alice)));
+                            kids.push((c.red, c.blue, node_key(g, &s, &c, !alice, cfg.mode)));
                         }
                         shared.lock().unwrap().expand(id, &kids);
                     }
@@ -476,9 +542,11 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
     let value = tree.root_value();
     let pos = positions.load(Ordering::Relaxed);
     if let Some(d) = dir {
-        let state = match value {
-            1 => "ALICE_WINS_RACE",
-            0 => "BOB_WINS_RACE",
+        let state = match (value, cfg.mode) {
+            (1, 1) => "ALICE_STOPS_BLUE_4CLIQUE",
+            (0, 1) => "BOB_BUILDS_BLUE_4CLIQUE",
+            (1, _) => "ALICE_WINS_RACE",
+            (0, _) => "BOB_WINS_RACE",
             _ => "stopped",
         };
         if let Err(e) = write_atomic(&d.join("tree.bin"), &tree.serialise(prev + el)) {
@@ -493,19 +561,29 @@ pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Opt
     (PnOut { value, tree_nodes: tree.nodes.len(), jobs: tree.jobs, solved_jobs: tree.solved_jobs, positions: pos, secs: prev + el }, tree)
 }
 
-/// race-pn <n> <dir> <ttbits> <threads> <budget> <hours> [pre1 pre2 wA_own wA_block wB_own wB_block save_secs]
+/// race-pn <n> <dir> <ttbits> <threads> <budget> <hours> [pre1 pre2 wA_own wA_block wB_own wB_block save_secs mbbits]
+/// build-pn <n> <dir> <ttbits> <threads> <budget> <hours> [save_secs]   (mode 1, the "Bob builds" game)
 #[allow(clippy::too_many_arguments)]
-pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hours: f64, pre1: u64, pre2: u64, wts: [u32; 4], save_secs: u64) {
+pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hours: f64, pre1: u64, pre2: u64, wts: [u32; 4], save_secs: u64, mbbits: u32, mode: u8) {
     let g = BGeom::new(n);
     std::fs::create_dir_all(dir).expect("cannot create the run folder");
     let stop_file = dir.join("STOP");
     if stop_file.exists() {
         let _ = std::fs::remove_file(&stop_file);
     }
-    let tt = TT2::new(bits);
-    let ttmb = TT2::new(bits);
-    let dummy = AtomicBool::new(false);
     let tree_path = dir.join("tree.bin");
+    // A folder holds one kind of search; never mix them.
+    let mode_path = dir.join("mode.txt");
+    let want = if mode == 1 { "build" } else { "race" };
+    let have = std::fs::read_to_string(&mode_path).map(|s| s.trim().to_string()).unwrap_or_else(|_| if tree_path.exists() { "race".to_string() } else { String::new() });
+    if !have.is_empty() && have != want {
+        eprintln!("STOPPED: this folder holds a '{have}' search, not a '{want}' search. Nothing was changed.");
+        std::process::exit(2);
+    }
+    let _ = std::fs::write(&mode_path, format!("{want}\n"));
+    let tt = TT2::new(if mode == 1 { 10 } else { bits });
+    let ttmb = TT2::new(mbbits);
+    let dummy = AtomicBool::new(false);
     let tree = if tree_path.exists() {
         match Tree::load(&tree_path, n) {
             Ok(t) => {
@@ -520,17 +598,20 @@ pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hou
     } else {
         let s = RSearch::new(&g, &tt, &ttmb, &dummy);
         let st = RState::new(&g);
-        Tree::new(n, 0, 0, true, s.key(&st, true))
+        Tree::new(n, 0, 0, true, node_key(&g, &s, &st, true, mode))
     };
-    let cfg = PnCfg { threads, budget, pre1, pre2, wts, secs: (hours * 3600.0) as u64, save_secs, quiet: false };
+    let cfg = PnCfg { threads, budget, pre1, pre2, wts, secs: (hours * 3600.0) as u64, save_secs, quiet: false, mode };
     let (out, _) = run_pn(&g, &tt, &ttmb, tree, &cfg, Some(dir));
-    let who = match out.value {
-        1 => "ALICE wins the race (red 4-clique, no blue 4-clique)",
-        0 => "BOB wins the race",
+    let who = match (out.value, mode) {
+        (1, 1) => "ALICE can stop every blue 4-clique",
+        (0, 1) => "BOB can always build a blue 4-clique (moving second)",
+        (1, _) => "ALICE wins the race (red 4-clique, no blue 4-clique)",
+        (0, _) => "BOB wins the race",
         _ => "undecided (stopped, progress saved)",
     };
+    let name = if mode == 1 { "build-pn" } else { "race-pn" };
     println!(
-        "race-pn n={n}: {who}  tree={} jobs={} answered={} positions_this_session={} total_time={}s fill={:.4}/{:.4}",
+        "{name} n={n}: {who}  tree={} jobs={} answered={} positions_this_session={} total_time={}s fill={:.4}/{:.4}",
         out.tree_nodes,
         out.jobs,
         out.solved_jobs,
@@ -544,7 +625,7 @@ pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hou
 /// pn-test <n> <count> <seed> <maxfree> <budget> <threads>: random positions, the job tree
 /// (with a tiny budget so that it really has to split positions) against the slow solver.
 /// Every third position is also stopped half-way, saved, loaded and finished.
-pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, threads: usize) {
+pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, threads: usize, mode: u8) {
     let g = BGeom::new(n);
     let dummy = AtomicBool::new(false);
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -574,8 +655,8 @@ pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, thr
         let alice = next() & 1 == 0;
         let tt = TT2::new(12);
         let ttmb = TT2::new(12);
-        let key = RSearch::new(&g, &tt, &ttmb, &dummy).key(&RState::from_masks(&g, red, blue), alice);
-        let mut cfg = PnCfg { threads, budget: budget + it % 5, pre1: if it % 2 == 0 { 0 } else { 3 + it % 7 }, pre2: if it % 3 == 0 { 0 } else { 2 + it % 9 }, wts: [1 + (it % 3) as u32, 1, 1, 1 + (it % 2) as u32], secs: 600, save_secs: 600, quiet: true };
+        let key = node_key(&g, &RSearch::new(&g, &tt, &ttmb, &dummy), &RState::from_masks(&g, red, blue), alice, mode);
+        let mut cfg = PnCfg { threads, budget: budget + it % 5, pre1: if it % 2 == 0 { 0 } else { 3 + it % 7 }, pre2: if it % 3 == 0 { 0 } else { 2 + it % 9 }, wts: [1 + (it % 3) as u32, 1, 1, 1 + (it % 2) as u32], secs: 600, save_secs: 600, quiet: true, mode };
         let mut tree = Tree::new(n, red, blue, alice, key);
         if it % 3 == 0 {
             // stop almost at once, save, load, carry on
@@ -591,7 +672,7 @@ pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, thr
         }
         let (out, _) = run_pn(&g, &tt, &ttmb, tree, &cfg, None);
         let mut memo = HashMap::new();
-        let slow = brute(&g, red, blue, alice, &mut memo);
+        let slow = if mode == 1 { brute_build(&g, red, blue, alice, &mut memo) } else { brute(&g, red, blue, alice, &mut memo) };
         if out.value != slow as i8 {
             bad += 1;
             if bad <= 5 {
@@ -602,5 +683,69 @@ pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, thr
         maxtree = maxtree.max(out.tree_nodes);
         jobs += out.jobs;
     }
-    println!("pn-test n={n} count={count} maxfree={maxfree} budget={budget} threads={threads} alice_wins={awins} jobs={jobs} biggest_tree={maxtree} reloads={reloads} mismatches={bad}");
+    println!("pn-test mode={mode} n={n} count={count} maxfree={maxfree} budget={budget} threads={threads} alice_wins={awins} jobs={jobs} biggest_tree={maxtree} reloads={reloads} mismatches={bad}");
+}
+
+/// pn-stat <n> <dir>: read a saved tree and say where the work is going.
+pub fn pn_stat(n: usize, dir: &Path) {
+    let t = match Tree::load(&dir.join("tree.bin"), n) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("STOPPED: {e}");
+            std::process::exit(2);
+        }
+    };
+    // per number of coloured lines: open, inner, answered for Alice, answered for Bob
+    let mut rows = vec![[0u64; 4]; 64];
+    for nd in &t.nodes {
+        let d = (nd.red.count_ones() + nd.blue.count_ones()) as usize;
+        let c = match nd.state {
+            INNER => 1,
+            DONE => {
+                if nd.pn == 0 {
+                    2
+                } else {
+                    3
+                }
+            }
+            _ => 0,
+        };
+        rows[d][c] += 1;
+    }
+    println!("lines_coloured open inner alice_wins bob_wins");
+    for (d, r) in rows.iter().enumerate() {
+        if r.iter().sum::<u64>() > 0 {
+            println!("{d:>3} {:>8} {:>8} {:>8} {:>8}", r[0], r[1], r[2], r[3]);
+        }
+    }
+    let r = &t.nodes[0];
+    println!("root: pn={} dn={} children={}", r.pn, r.dn, r.kids.len());
+    // the path the search would follow next
+    let mut i = 0usize;
+    let mut line = String::new();
+    loop {
+        let nd = &t.nodes[i];
+        line.push_str(&format!("[{} {} pn={} dn={} kids={}] ", if nd.alice { "A" } else { "B" }, nd.red.count_ones() + nd.blue.count_ones(), nd.pn, nd.dn, nd.kids.len()));
+        if nd.state != INNER {
+            break;
+        }
+        let mut best = usize::MAX;
+        let mut bv = u32::MAX;
+        for &k in &nd.kids {
+            let c = &t.nodes[k as usize];
+            if c.pn == 0 || c.dn == 0 {
+                continue;
+            }
+            let v = if nd.alice { c.pn } else { c.dn };
+            if v < bv {
+                bv = v;
+                best = k as usize;
+            }
+        }
+        if best == usize::MAX {
+            break;
+        }
+        i = best;
+    }
+    println!("next path: {line}");
 }
