@@ -300,6 +300,19 @@ fn main() {
             num(7, 540),
         ),
         "build-eval" => pn::build_eval(num(2, 10) as usize, a.get(3).map(|s| s.as_str()).unwrap_or(""), num(4, 24) as u32),
+        // combo-cert <n> <run dir> <out file>
+        "combo-cert" => pn::combo_cert(num(2, 10) as usize, std::path::Path::new(a.get(3).map(|s| s.as_str()).unwrap_or("run-combo")), std::path::Path::new(a.get(4).map(|s| s.as_str()).unwrap_or("skeleton.txt"))),
+        // combo-leaves <n> <run dir> <threads> <budget> <bits> <seconds> [nodom4 0/1] [step]
+        "combo-leaves" => pn::combo_leaves(
+            num(2, 10) as usize,
+            std::path::Path::new(a.get(3).map(|s| s.as_str()).unwrap_or("run-combo")),
+            num(4, 7) as usize,
+            num(5, 200000),
+            num(6, 22) as u32,
+            num(7, 300),
+            num(8, 0) != 0,
+            num(9, 1) as usize,
+        ),
         "pn-stat" => pn::pn_stat(num(2, 10) as usize, std::path::Path::new(a.get(3).map(|s| s.as_str()).unwrap_or("run-pn"))),
         // combo-test <n> <count> <seed> <maxfree> [keep: use only 1 in <keep> of the positions the rules decide at once]
         "combo-test" => combo::combo_test(num(2, 6) as usize, num(3, 500), num(4, 1), num(5, 12) as usize, num(6, 1)),

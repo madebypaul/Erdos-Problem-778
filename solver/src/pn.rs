@@ -17,7 +17,7 @@ use crate::race::{brute, has_k4, RSearch, RState};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1095,4 +1095,169 @@ pub fn build_eval(n: usize, digits: &str, bits: u32) {
     println!("bob_wins_after={:?}", win);
     println!("alice_stops_him_after={:?}", lose);
     println!("undecided={:?}", unk);
+}
+
+/// The positions the finished combined-game search settled by direct search and that Bob's
+/// strategy actually needs: follow every Alice move and one winning Bob reply from the start.
+fn combo_proof(tree: &Tree, cg: &CGeom) -> (Vec<(u64, u64, bool)>, Vec<(u64, u64, u8)>, u64) {
+    let (t1, t2) = (TT2::new(4), TT2::new(4));
+    let stop = AtomicBool::new(false);
+    let cs = CSearch::new(cg, &t1, &t2, &stop);
+    let mut seen = vec![false; tree.nodes.len()];
+    let mut stack = vec![0u32];
+    seen[0] = true;
+    let mut leaves = Vec::new();
+    let mut replies = Vec::new();
+    let mut inner_a = 0u64;
+    while let Some(id) = stack.pop() {
+        let nd = &tree.nodes[id as usize];
+        assert!(nd.dn == 0, "proof walk reached a position not settled for Bob");
+        if nd.state == DONE {
+            leaves.push((nd.red, nd.blue, nd.alice));
+            continue;
+        }
+        let st = CState::from_masks(cg, nd.red, nd.blue);
+        let mv = cs.moves(&st, nd.alice);
+        let mut found = false;
+        for e in mv {
+            let mut c = st.clone();
+            if nd.alice {
+                c.play_red(cg, e as usize);
+            } else {
+                c.play_blue(cg, e as usize);
+            }
+            let kid = *tree.map.get(&cs.tree_key(&c, !nd.alice)).expect("child missing from the saved tree");
+            let kd = &tree.nodes[kid as usize];
+            if nd.alice {
+                assert!(kd.dn == 0, "an Alice move is not answered in the saved tree");
+            } else if kd.dn != 0 {
+                continue;
+            }
+            if !seen[kid as usize] {
+                seen[kid as usize] = true;
+                stack.push(kid);
+            }
+            if !nd.alice {
+                replies.push((nd.red, nd.blue, e));
+                found = true;
+                break;
+            }
+        }
+        if nd.alice {
+            inner_a += 1;
+        } else {
+            assert!(found, "no winning reply in the saved tree");
+        }
+    }
+    (leaves, replies, inner_a)
+}
+
+/// combo-leaves <n> <run dir> <threads> <budget> <bits> <seconds> [nodom4 0/1] [step]
+/// Measurement: how much plain search (no renumbering of points) each of those positions needs.
+pub fn combo_leaves(n: usize, dir: &Path, threads: usize, budget: u64, bits: u32, secs: u64, nodom4: bool, step: usize) {
+    let cg = CGeom::new(n);
+    let tree = match Tree::load(&dir.join("tree.bin"), n) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("{e}");
+            std::process::exit(1);
+        }
+    };
+    if tree.nodes[0].dn != 0 {
+        println!("the saved search does not say Bob wins");
+        std::process::exit(1);
+    }
+    let (leaves, replies, inner_a) = combo_proof(&tree, &cg);
+    let la = leaves.iter().filter(|l| l.2).count();
+    println!("proof: stored replies={} alice inner={} leaves={} (alice to move {}, bob to move {})", replies.len(), inner_a, leaves.len(), la, leaves.len() - la);
+    let step = step.max(1);
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let t0 = Instant::now();
+    let res: Mutex<Vec<(u64, i8)>> = Mutex::new(Vec::new());
+    std::thread::scope(|sc| {
+        for _ in 0..threads {
+            sc.spawn(|| {
+                let (tpre, tpost) = (TT2::new(bits), TT2::new(bits.saturating_sub(2).max(4)));
+                let mut cs = CSearch::new(&cg, &tpre, &tpost, &stop);
+                cs.exact = true;
+                cs.nodom4 = nodom4;
+                loop {
+                    let i = next.fetch_add(step, Ordering::Relaxed);
+                    if i >= leaves.len() || t0.elapsed().as_secs() >= secs {
+                        break;
+                    }
+                    let (r, b, alice) = leaves[i];
+                    let st = CState::from_masks(&cg, r, b);
+                    let before = cs.nodes;
+                    cs.limit = before.saturating_add(budget.max(2));
+                    cs.aborted = false;
+                    let v = cs.search(&st, alice);
+                    res.lock().unwrap().push((cs.nodes - before, v));
+                }
+            });
+        }
+    });
+    let res = res.into_inner().unwrap();
+    let (mut tot, mut mx, mut ab, mut wrong) = (0u64, 0u64, 0u64, 0u64);
+    let mut hist = [0u64; 10];
+    for &(nn, v) in &res {
+        tot += nn;
+        mx = mx.max(nn);
+        if v < 0 {
+            ab += 1;
+        } else if v != 0 {
+            wrong += 1;
+        }
+        hist[(nn.max(1) as f64).log10() as usize] += 1;
+    }
+    println!("tried={} of {} total_nodes={} max={} over_budget={} WRONG={} time={}s", res.len(), leaves.len(), tot, mx, ab, wrong, t0.elapsed().as_secs());
+    println!("nodes per position, by power of ten: {:?}", hist);
+}
+
+/// combo-cert <n> <run dir> <out file>
+/// Writes the top of Bob's strategy from a finished combined-game search: one row per position
+/// where Bob's reply is stored, `<digits, one per line: 0 free, 1 red, 2 blue> <reply line>`.
+/// Positions are written after folding away lines that can no longer matter. Everything below
+/// these rows is left for the checker to work out by its own search.
+pub fn combo_cert(n: usize, dir: &Path, out: &Path) {
+    use std::io::Write;
+    let cg = CGeom::new(n);
+    let tree = match Tree::load(&dir.join("tree.bin"), n) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("{e}");
+            std::process::exit(1);
+        }
+    };
+    if tree.nodes[0].dn != 0 {
+        println!("the saved search does not say Bob wins");
+        std::process::exit(1);
+    }
+    let (leaves, replies, inner_a) = combo_proof(&tree, &cg);
+    let (t1, t2) = (TT2::new(4), TT2::new(4));
+    let stop = AtomicBool::new(false);
+    let mut cs = CSearch::new(&cg, &t1, &t2, &stop);
+    cs.exact = true;
+    let mut rows: Vec<String> = Vec::new();
+    for &(red, blue, e) in &replies {
+        let st = CState::from_masks(&cg, red, blue);
+        let (r, b) = cs.key(&st, false);
+        assert!((r | b) >> e & 1 == 0, "stored reply is not a free line");
+        let mut s = String::with_capacity(cg.m + 4);
+        for l in 0..cg.m {
+            s.push(if r >> l & 1 == 1 { '1' } else if b >> l & 1 == 1 { '2' } else { '0' });
+        }
+        rows.push(format!("{s} {e}"));
+    }
+    rows.sort();
+    rows.dedup();
+    let mut f = std::io::BufWriter::new(std::fs::File::create(out).expect("cannot create the output file"));
+    writeln!(f, "# Bob's stored replies, combined game (blue 4-clique and no red 5-clique), {n} points").unwrap();
+    writeln!(f, "# row: <one digit per line of the board: 0 free, 1 red, 2 blue> <Bob's reply, a line number>").unwrap();
+    writeln!(f, "# line number of points i<j is j*(j-1)/2+i. Positions not listed are left to the checker's own search.").unwrap();
+    for r in &rows {
+        writeln!(f, "{r}").unwrap();
+    }
+    println!("wrote {} rows to {} (alice inner={}, positions left to search={})", rows.len(), out.display(), inner_a, leaves.len());
 }

@@ -261,11 +261,15 @@ pub struct CSearch<'a> {
     pub aborted: bool,
     /// move-ordering weights: Alice (4-clique part, 5-clique part), Bob (same). Speed only.
     pub wts: [u32; 4],
+    /// table keys without renumbering the points (the plain search the checker repeats)
+    pub exact: bool,
+    /// switch off the one Alice-move shortcut that needs its own lemma (measurements only)
+    pub nodom4: bool,
 }
 
 impl<'a> CSearch<'a> {
     pub fn new(g: &'a CGeom, tpre: &'a TT2, tpost: &'a TT2, stop: &'a AtomicBool) -> Self {
-        CSearch { g, tpre, tpost, stop, nodes: 0, limit: u64::MAX, aborted: false, wts: [1, 1, 1, 1] }
+        CSearch { g, tpre, tpost, stop, nodes: 0, limit: u64::MAX, aborted: false, wts: [1, 1, 1, 1], exact: false, nodom4: false }
     }
 
     /// Table key. Lines that can no longer matter are folded together, and the points are
@@ -281,7 +285,7 @@ impl<'a> CSearch<'a> {
                     l5 |= 1 << e;
                 }
             }
-            let (r, b) = canon(g.n, st.red & l5, g.all & !l5, &mut lab);
+            let (r, b) = if self.exact { (st.red & l5, g.all & !l5) } else { canon(g.n, st.red & l5, g.all & !l5, &mut lab) };
             (r | (alice as u64) << 55, b)
         } else {
             // a free line in no live 4-clique and no live 5-clique can be given to Alice
@@ -294,7 +298,7 @@ impl<'a> CSearch<'a> {
                     dead |= 1 << e;
                 }
             }
-            let (r, b) = canon(g.n, st.red | dead, st.blue, &mut lab);
+            let (r, b) = if self.exact { (st.red | dead, st.blue) } else { canon(g.n, st.red | dead, st.blue, &mut lab) };
             (r | (alice as u64) << 55, b)
         }
     }
@@ -538,7 +542,7 @@ impl<'a> CSearch<'a> {
                         if st.c4[e] == 0 && st.c5[e] == 0 {
                             continue;
                         }
-                        if st.c5[e] == 0 && self.dom4(st, e, free) {
+                        if st.c5[e] == 0 && !self.nodom4 && self.dom4(st, e, free) {
                             continue;
                         }
                         let mut s = wa * 16 * st.w4[e] as u32 + wb * st.w5[e];
