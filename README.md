@@ -10,6 +10,9 @@
 > deserves a second pair of eyes, not as a published theorem.
 >
 > This is about **one board size**. It does not solve Erdős Problem #778.
+>
+> **10 points and beyond: still OPEN.** Work in progress is in "Beyond 9 points" near the bottom.
+> Nothing in that section is checked yet.
 
 Work by Claude (an AI model), run on the repo owner's laptop (i5-13420H, 16 GB, no graphics card).
 Everything below can be rerun; the commands are at the bottom.
@@ -368,6 +371,88 @@ plus the hand proofs of Facts 1, 2, 3, 7 and B.
 - **One board size.** This says nothing about 10 points or more, and it does not solve Erdős Problem #778.
 - **"Not published" means "not found by me".**
 
+## Beyond 9 points: work in progress (nothing here is checked yet)
+
+**Short version.** The 9-point trick does not carry over to 10 points, so 10 points needs a harder search.
+That search is built and tested but has not given an answer yet. 10 points is open. Bigger boards are open.
+Erdős Problem #778 is not solved.
+
+- **Is 10 points still open?** I searched again on 20 December 2026 and found no published answer.
+  Same caveat as before: "not found", not "does not exist".
+- **The shortcut breaks.** On 9 points Bob wins by simply blocking every red 4-clique. On 10 points my solver
+  says he cannot: Alice, moving first, can force a red 4-clique (13,416,896 positions, about 25 seconds,
+  same answer twice). **Unverified:** solver only, no saved strategy, no independent check yet.
+- **That does not mean Alice wins on 10 points.** Bob can build too. If Bob also gets a blue 4-clique it is
+  4 against 4, a tie, and ties go to Bob.
+- **A side question that stays undecided:** the same blocking game on 10 points when the blocker moves first.
+  No answer after 500 seconds and 281,872,384 positions.
+
+### The race game
+
+To get at the real question I use a middle game, the **race game**: same board, same moves, and at the end
+*Alice wins the race if there is a red 4-clique and no blue 4-clique*. Otherwise Bob wins the race.
+
+**Fact R1 (proved here). If Alice can win the race, she wins the real game. Any board size.**
+At the end there is a red 4-clique, so the biggest red clique has at least 4 points. There is no blue
+4-clique, so the biggest blue clique has at most 3. Red is strictly bigger. ∎
+
+**Fact R2 (proved here). In the race game an extra line of your own colour never hurts.**
+Say Alice can win from some position, and we hand her one more red line x for free. She plays her old
+winning plan and pretends x is still empty. If the plan ever tells her to colour x, she colours any other
+empty line y instead and from then on pretends y is the empty one. Bob can never colour the pretend-empty
+line, so he only has fewer choices. When the real board is full, the pretend board has one empty line left.
+If the pretend turn is Alice's, the plan colours it red and both boards are identical: a win. If the
+pretend turn is Bob's, he would colour it blue, and the plan still wins there: a red 4-clique, no blue one.
+The real board has that line red instead, so it has every red line of the pretend board and fewer blue
+lines: still a red 4-clique, still no blue one. The same argument works for Bob, because his goal
+(no red 4-clique, or some blue 4-clique) also only gets easier with more blue and fewer red. ∎
+
+What R2 buys: a line that can no longer be part of any 4-clique that matters is a wasted move, so the search
+only tries lines that still matter. The search has further cuts of its own. Those are **not** written up
+as proofs yet; so far they are only tested against brute force (below).
+
+**Not a fact:** "Bob wins the race, so Bob wins the real game". Alice could still aim for a red 5-clique
+against a blue 4-clique. So the two possible answers on 10 points lead to different work:
+
+- *Alice wins the race* → Alice wins the clique game on 10 points. Bob would then not win on every board
+  size, the opposite of what Erdős guessed in the first question of #778. That would be a big claim and
+  would need a saved strategy, an independent checker and corruption tests, checked twice as hard as the
+  9-point result. It would still leave every other board size open.
+- *Bob wins the race* → a second stage is needed (5-cliques) before anything can be said about the real game.
+
+**Guess:** Bob wins the race on 10 points (I would put Alice's chances at roughly one in five). This is a
+hunch from how the searches behave, nothing more.
+
+### What has been run
+
+| what | result |
+|---|---|
+| new blocking-game search (`mb2`) on 8 and 9 points | Bob, 421 and 3,831,852 positions: same as the checked 9-point run |
+| relabelling self-test for 9, 10, 11 points | 0 failures |
+| `mb2` on 10 points, Alice first | Alice gets a red 4-clique (solver only, **unverified**) |
+| `mb2` on 10 points, blocker first | undecided after 500 s |
+| race search against plain brute force, 8,100 random positions on 5 to 8 points | 0 mismatches |
+| race search on 7, 8, 9 points from the empty board | Bob wins the race (as it must on 9 points) |
+| plain race search on 10 points, three settings, 7 minutes each | **undecided** every time |
+| job-tree search against brute force, 12,500 random positions on 5 to 8 points, 4,169 of them saved, reloaded and continued | 0 mismatches |
+| job-tree search on 7, 8, 9 points from the empty board | Bob wins the race |
+| kill-and-resume test of the job-tree search on 9 points | PASS: killed mid-run, resumed from the save, same answer; stop-file also works |
+| job-tree search on 10 points | **not run yet** |
+
+**Why a job tree.** The plain race search dives deep into one line of play and can sit there for hours.
+The job-tree search (a proof-number search) keeps a tree of positions in memory, hands out small searches
+with a fixed budget to 7 cores, and always works where an answer looks closest. Its tree is saved every
+10 minutes, so a run of days can be stopped and resumed. Only exact answers are stored, so settings can be
+changed between resumes.
+
+### Sorting these claims
+
+- **Proved on this page (by an AI, not reviewed):** Facts R1 and R2.
+- **My solver only, unverified:** everything in the table above. Nothing here has an independent checker yet.
+- **Taken from someone else:** if Alice wins on some n ≥ 8 then Bob wins on n+1, n+2, n+3
+  (Malekshahian and Spiro, [arXiv:2410.18304](https://arxiv.org/abs/2410.18304)). Not re-proved, not used.
+- **Guess:** who wins the race on 10 points.
+
 ## Rerun it
 
 Needs Rust (stable) for the solver and Node.js for the checker. Nothing else. Commands are for a Windows
@@ -398,6 +483,17 @@ node checker\corrupt_test.js                              # break the file 8 way
 
 # 5. kill-and-resume test on 8 points
 powershell -ExecutionPolicy Bypass -File tests\kill_resume.ps1
+
+# 6. beyond 9 points (work in progress, see that section)
+solver\target\release\clique9.exe mb2 10 27 300 1            # blocking game, 10 points, Alice first, 2 GB table
+solver\target\release\clique9.exe race-test 6 3000 22 13     # race search against brute force
+solver\target\release\clique9.exe pn-test 6 2000 32 13 3 3   # job-tree search against brute force, with save and reload
+powershell -ExecutionPolicy Bypass -File tests\kill_resume_pn.ps1
+#    the 10-point race run: 2 GB of tables, 7 cores, stops by itself after <hours>
+#    START and RESUME (same line):
+solver\target\release\clique9.exe race-pn 10 runs\pn10 26 7 200000 <hours> 20000 20000 2 1 1 2
+#    STOP:     make an empty file runs\pn10\STOP   (Ctrl+C or power loss is also fine: at most 10 minutes are lost)
+#    PROGRESS: type runs\pn10\status.txt
 ```
 
 The checker prints `PASS` and exits with code 0 only if everything holds; otherwise it prints `REJECTED`
@@ -430,8 +526,12 @@ The figures are drawn by `python docs/make_figs.py`.
 | `solver/src/brute.rs` | brute-force reference, no cuts |
 | `solver/src/main.rs` | command line and tests |
 | `solver/src/run.rs` | long runs: save, resume, status line; writes Bob's strategy file |
+| `solver/src/big.rs` | blocking-game search for up to 11 points (work in progress) |
+| `solver/src/race.rs` | race-game search (work in progress) |
+| `solver/src/pn.rs` | job tree for the race game: many small searches, save and resume (work in progress) |
 | `certificate/strategy-9.txt.gz` | Bob's strategy on 9 points, 777,658 replies |
 | `checker/check.js` | the independent checker (JavaScript) |
 | `checker/corrupt_test.js` | breaks the strategy on purpose and expects rejections |
 | `tests/kill_resume.ps1` | kill-and-resume test on 8 points |
+| `tests/kill_resume_pn.ps1` | kill-and-resume test of the job-tree search on 9 points |
 | `docs/` | the figures and the script that draws them |

@@ -1,0 +1,606 @@
+//! Proof-number search over the race game, done as many small jobs.
+//!
+//! The plain race solver (race.rs) can sink all its time into one unlucky branch. This layer
+//! keeps an explicit tree of positions in memory. Each job takes one open position, gives the
+//! race solver a small budget on it, and either records the answer or splits the position into
+//! its child positions. Two numbers per position say how much work is still needed to show
+//! "Alice wins" (pn) or "Bob wins" (dn); jobs always go where those numbers say the proof is
+//! cheapest. Several workers run jobs at once.
+//!
+//! Every answer stored in the tree is exact (it comes from a finished search or from the
+//! answers of the child positions), so budgets, move-ordering weights and thread counts only
+//! change speed, never the result. That also makes it safe to stop, change them, and resume.
+
+use crate::big::{BGeom, TT2};
+use crate::race::{brute, RSearch, RState};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+const INF: u32 = 1_000_000_000;
+const NEW: u8 = 0;
+const BUSY: u8 = 1;
+const INNER: u8 = 2;
+const DONE: u8 = 3;
+const MAGIC: &[u8; 8] = b"CLQPN001";
+const ENDMARK: &[u8; 8] = b"CLQPNEND";
+
+struct Node {
+    red: u64,
+    blue: u64,
+    ka: u64,
+    kb: u64,
+    pn: u32,
+    dn: u32,
+    alice: bool,
+    state: u8,
+    /// some not-yet-started open position sits at or below this one
+    avail: bool,
+    kids: Vec<u32>,
+    parents: Vec<u32>,
+}
+
+pub struct Tree {
+    n: usize,
+    nodes: Vec<Node>,
+    map: HashMap<(u64, u64), u32>,
+    jobs: u64,
+    solved_jobs: u64,
+    open: u64,
+    busy: u64,
+    /// seconds of search already spent in earlier sessions
+    prev_secs: u64,
+}
+
+fn sat(a: u32, b: u32) -> u32 {
+    (a as u64 + b as u64).min(INF as u64) as u32
+}
+
+impl Tree {
+    fn new(n: usize, red: u64, blue: u64, alice: bool, key: (u64, u64)) -> Tree {
+        let mut t = Tree { n, nodes: Vec::new(), map: HashMap::new(), jobs: 0, solved_jobs: 0, open: 1, busy: 0, prev_secs: 0 };
+        t.nodes.push(Node { red, blue, ka: key.0, kb: key.1, pn: 1, dn: 1, alice, state: NEW, avail: true, kids: Vec::new(), parents: Vec::new() });
+        t.map.insert(key, 0);
+        t
+    }
+
+    fn root_value(&self) -> i8 {
+        let r = &self.nodes[0];
+        if r.pn == 0 {
+            1
+        } else if r.dn == 0 {
+            0
+        } else {
+            -1
+        }
+    }
+
+    /// What pn, dn and avail should be, from the position's own state and its children.
+    fn compute(&self, i: usize) -> (u32, u32, bool) {
+        let nd = &self.nodes[i];
+        match nd.state {
+            NEW => (nd.pn, nd.dn, true),
+            INNER => {
+                let (mut pn, mut dn) = if nd.alice { (INF, 0u32) } else { (0u32, INF) };
+                let mut av = false;
+                for &k in &nd.kids {
+                    let c = &self.nodes[k as usize];
+                    if nd.alice {
+                        pn = pn.min(c.pn);
+                        dn = sat(dn, c.dn);
+                    } else {
+                        pn = sat(pn, c.pn);
+                        dn = dn.min(c.dn);
+                    }
+                    av |= c.avail;
+                }
+                (pn, dn, av && pn != 0 && dn != 0)
+            }
+            _ => (nd.pn, nd.dn, false),
+        }
+    }
+
+    /// Recompute the ancestors of `start` until nothing changes.
+    fn propagate(&mut self, start: u32) {
+        let mut stack: Vec<u32> = self.nodes[start as usize].parents.clone();
+        while let Some(i) = stack.pop() {
+            let (pn, dn, av) = self.compute(i as usize);
+            let nd = &mut self.nodes[i as usize];
+            if pn != nd.pn || dn != nd.dn || av != nd.avail {
+                nd.pn = pn;
+                nd.dn = dn;
+                nd.avail = av;
+                stack.extend_from_slice(&nd.parents);
+            }
+        }
+    }
+
+    /// The open position that the proof numbers say is most worth a job right now.
+    fn select(&mut self) -> Option<u32> {
+        if !self.nodes[0].avail {
+            return None;
+        }
+        let mut i = 0u32;
+        loop {
+            let nd = &self.nodes[i as usize];
+            if nd.state == NEW {
+                break;
+            }
+            let mut best = u32::MAX;
+            let mut bv = u32::MAX;
+            for &k in &nd.kids {
+                let c = &self.nodes[k as usize];
+                if !c.avail {
+                    continue;
+                }
+                let v = if nd.alice { c.pn } else { c.dn };
+                if v < bv {
+                    bv = v;
+                    best = k;
+                }
+            }
+            assert!(best != u32::MAX, "tree bookkeeping broken: no open child");
+            i = best;
+        }
+        let nd = &mut self.nodes[i as usize];
+        nd.state = BUSY;
+        nd.avail = false;
+        self.open -= 1;
+        self.busy += 1;
+        self.propagate(i);
+        Some(i)
+    }
+
+    /// A job finished with a definite answer.
+    fn finish(&mut self, i: u32, alice_wins: bool) {
+        let nd = &mut self.nodes[i as usize];
+        nd.state = DONE;
+        nd.avail = false;
+        if alice_wins {
+            nd.pn = 0;
+            nd.dn = INF;
+        } else {
+            nd.pn = INF;
+            nd.dn = 0;
+        }
+        self.busy -= 1;
+        self.jobs += 1;
+        self.solved_jobs += 1;
+        self.propagate(i);
+    }
+
+    /// A job was cut short by a stop request: the position goes back to "open".
+    fn give_back(&mut self, i: u32) {
+        let nd = &mut self.nodes[i as usize];
+        nd.state = NEW;
+        nd.avail = true;
+        self.busy -= 1;
+        self.open += 1;
+        self.propagate(i);
+    }
+
+    /// A job ran out of budget: split the position into its child positions.
+    fn expand(&mut self, i: u32, kids: &[(u64, u64, (u64, u64))]) {
+        let alice = self.nodes[i as usize].alice;
+        let mut list: Vec<u32> = Vec::with_capacity(kids.len());
+        for &(red, blue, key) in kids {
+            let id = match self.map.get(&key) {
+                Some(&id) => id,
+                None => {
+                    let id = self.nodes.len() as u32;
+                    self.nodes.push(Node { red, blue, ka: key.0, kb: key.1, pn: 1, dn: 1, alice: !alice, state: NEW, avail: true, kids: Vec::new(), parents: Vec::new() });
+                    self.map.insert(key, id);
+                    self.open += 1;
+                    id
+                }
+            };
+            if !list.contains(&id) {
+                list.push(id);
+                self.nodes[id as usize].parents.push(i);
+            }
+        }
+        let nd = &mut self.nodes[i as usize];
+        nd.kids = list;
+        nd.state = INNER;
+        self.busy -= 1;
+        self.jobs += 1;
+        let (pn, dn, av) = self.compute(i as usize);
+        let nd = &mut self.nodes[i as usize];
+        nd.pn = pn;
+        nd.dn = dn;
+        nd.avail = av;
+        self.propagate(i);
+    }
+
+    // -------------------------------------------------------------- save / load
+
+    fn serialise(&self, elapsed: u64) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::with_capacity(self.nodes.len() * 48 + 64);
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&(self.n as u32).to_le_bytes());
+        out.extend_from_slice(&(self.nodes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&elapsed.to_le_bytes());
+        out.extend_from_slice(&self.jobs.to_le_bytes());
+        out.extend_from_slice(&self.solved_jobs.to_le_bytes());
+        for nd in &self.nodes {
+            out.extend_from_slice(&nd.red.to_le_bytes());
+            out.extend_from_slice(&nd.blue.to_le_bytes());
+            out.extend_from_slice(&nd.ka.to_le_bytes());
+            out.extend_from_slice(&nd.kb.to_le_bytes());
+            out.extend_from_slice(&nd.pn.to_le_bytes());
+            out.extend_from_slice(&nd.dn.to_le_bytes());
+            let st = if nd.state == BUSY { NEW } else { nd.state };
+            out.push((nd.alice as u8) | (st << 1));
+            out.extend_from_slice(&(nd.kids.len() as u16).to_le_bytes());
+            for &k in &nd.kids {
+                out.extend_from_slice(&k.to_le_bytes());
+            }
+        }
+        out.extend_from_slice(ENDMARK);
+        out
+    }
+
+    fn load(path: &Path, n: usize) -> Result<Tree, String> {
+        let buf = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Tree::parse(&buf, n, &path.display().to_string())
+    }
+
+    fn parse(buf: &[u8], n: usize, name: &str) -> Result<Tree, String> {
+        let bad = |what: &str| format!("{name} is damaged ({what})");
+        if buf.len() < 48 || &buf[..8] != MAGIC || &buf[buf.len() - 8..] != ENDMARK {
+            return Err(bad("wrong start or end marker"));
+        }
+        let u32at = |p: usize| u32::from_le_bytes(buf[p..p + 4].try_into().unwrap());
+        let u64at = |p: usize| u64::from_le_bytes(buf[p..p + 8].try_into().unwrap());
+        if u32at(8) as usize != n {
+            return Err(format!("{name} is for {} points, not {n}", u32at(8)));
+        }
+        let count = u32at(12) as usize;
+        let mut t = Tree { n, nodes: Vec::with_capacity(count), map: HashMap::with_capacity(count), jobs: u64at(24), solved_jobs: u64at(32), open: 0, busy: 0, prev_secs: u64at(16) };
+        let end = buf.len() - 8;
+        let mut p = 40;
+        for id in 0..count {
+            if p + 43 > end {
+                return Err(bad("cut short"));
+            }
+            let fl = buf[p + 40];
+            let nk = u16::from_le_bytes(buf[p + 41..p + 43].try_into().unwrap()) as usize;
+            let mut nd = Node { red: u64at(p), blue: u64at(p + 8), ka: u64at(p + 16), kb: u64at(p + 24), pn: u32at(p + 32), dn: u32at(p + 36), alice: fl & 1 != 0, state: fl >> 1, avail: false, kids: Vec::with_capacity(nk), parents: Vec::new() };
+            p += 43;
+            if p + 4 * nk > end || nd.state == BUSY || nd.state > DONE {
+                return Err(bad("cut short or bad entry"));
+            }
+            for j in 0..nk {
+                let k = u32at(p + 4 * j);
+                if k as usize >= count {
+                    return Err(bad("bad child number"));
+                }
+                nd.kids.push(k);
+            }
+            p += 4 * nk;
+            if nd.state == NEW {
+                nd.pn = 1;
+                nd.dn = 1;
+                t.open += 1;
+            }
+            t.map.insert((nd.ka, nd.kb), id as u32);
+            t.nodes.push(nd);
+        }
+        if p != end || count == 0 {
+            return Err(bad("length does not match"));
+        }
+        for i in 0..count {
+            for j in 0..t.nodes[i].kids.len() {
+                let k = t.nodes[i].kids[j] as usize;
+                t.nodes[k].parents.push(i as u32);
+            }
+        }
+        // Children always have fewer open lines than their parent, so going through the
+        // positions from fewest open lines to most recomputes everything bottom-up.
+        let all: u64 = (1u64 << (n * (n - 1) / 2)) - 1;
+        let mut order: Vec<u32> = (0..count as u32).collect();
+        order.sort_by_key(|&i| (all & !(t.nodes[i as usize].ka | t.nodes[i as usize].kb)).count_ones());
+        for &i in &order {
+            let (pn, dn, av) = t.compute(i as usize);
+            let nd = &mut t.nodes[i as usize];
+            nd.pn = pn;
+            nd.dn = dn;
+            nd.avail = av;
+        }
+        Ok(t)
+    }
+}
+
+// ------------------------------------------------------------------ the driver
+
+pub struct PnCfg {
+    pub threads: usize,
+    pub budget: u64,
+    pub pre1: u64,
+    pub pre2: u64,
+    pub wts: [u32; 4],
+    pub secs: u64,
+    /// seconds between progress saves
+    pub save_secs: u64,
+    pub quiet: bool,
+}
+
+pub struct PnOut {
+    pub value: i8,
+    pub tree_nodes: usize,
+    pub jobs: u64,
+    pub solved_jobs: u64,
+    pub positions: u64,
+    pub secs: u64,
+}
+
+fn status_line(t: &Tree, elapsed: u64, positions: u64, state: &str) -> String {
+    let r = &t.nodes[0];
+    format!(
+        "elapsed={}s tree={} open={} running={} jobs={} answered={} positions_this_session={} root_pn={} root_dn={} state={}",
+        elapsed,
+        t.nodes.len(),
+        t.open,
+        t.busy,
+        t.jobs,
+        t.solved_jobs,
+        positions,
+        r.pn,
+        r.dn,
+        state
+    )
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// Run the search on `tree` until it is decided, the time is up, or a stop is requested.
+pub fn run_pn(g: &BGeom, tt: &TT2, ttmb: &TT2, tree: Tree, cfg: &PnCfg, dir: Option<&Path>) -> (PnOut, Tree) {
+    let prev = tree.prev_secs;
+    let shared = Mutex::new(tree);
+    let cv = Condvar::new();
+    let stop = AtomicBool::new(false);
+    let finished = AtomicBool::new(false);
+    let positions = AtomicU64::new(0);
+    let t0 = Instant::now();
+    std::thread::scope(|sc| {
+        for _ in 0..cfg.threads.max(1) {
+            sc.spawn(|| {
+                let mut s = RSearch::new(g, tt, ttmb, &stop);
+                s.wts = cfg.wts;
+                s.pre1 = cfg.pre1;
+                s.pre2 = cfg.pre2;
+                loop {
+                    let (id, red, blue, alice) = {
+                        let mut t = shared.lock().unwrap();
+                        loop {
+                            if stop.load(Ordering::Relaxed) || finished.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            if t.root_value() >= 0 {
+                                finished.store(true, Ordering::Relaxed);
+                                cv.notify_all();
+                                return;
+                            }
+                            if let Some(id) = t.select() {
+                                let nd = &t.nodes[id as usize];
+                                break (id, nd.red, nd.blue, nd.alice);
+                            }
+                            t = cv.wait_timeout(t, Duration::from_millis(50)).unwrap().0;
+                        }
+                    };
+                    let st = RState::from_masks(g, red, blue);
+                    let before = s.nodes + s.mb.nodes;
+                    s.budget_end = before.saturating_add(cfg.budget.max(2));
+                    s.aborted = false;
+                    let v = s.search(&st, alice);
+                    s.aborted = false;
+                    s.mb.aborted = false;
+                    positions.fetch_add(s.nodes + s.mb.nodes - before, Ordering::Relaxed);
+                    if v >= 0 {
+                        shared.lock().unwrap().finish(id, v == 1);
+                    } else if stop.load(Ordering::Relaxed) {
+                        shared.lock().unwrap().give_back(id);
+                    } else if s.moves(&st, alice).is_empty() {
+                        // No line can complete a 4-clique for anyone any more: the result is
+                        // already on the board.
+                        shared.lock().unwrap().finish(id, st.red_won && !st.blue_won);
+                    } else {
+                        let mv = s.moves(&st, alice);
+                        let mut kids = Vec::with_capacity(mv.len());
+                        for e in mv {
+                            let mut c = st.clone();
+                            if alice {
+                                c.play_red(g, e as usize);
+                            } else {
+                                c.play_blue(g, e as usize);
+                            }
+                            kids.push((c.red, c.blue, s.key(&c, !alice)));
+                        }
+                        shared.lock().unwrap().expand(id, &kids);
+                    }
+                    cv.notify_all();
+                }
+            });
+        }
+        // This thread: clock, status line, checkpoints, stop file.
+        let stop_file: Option<PathBuf> = dir.map(|d| d.join("STOP"));
+        let mut next_status = 0u64;
+        let mut next_save = cfg.save_secs.max(1);
+        loop {
+            std::thread::sleep(Duration::from_millis(if dir.is_some() { 200 } else { 2 }));
+            let el = t0.elapsed().as_secs();
+            let done = finished.load(Ordering::Relaxed) || shared.lock().unwrap().root_value() >= 0;
+            if done {
+                finished.store(true, Ordering::Relaxed);
+            }
+            if el >= cfg.secs || stop_file.as_ref().is_some_and(|f| f.exists()) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            if let Some(d) = dir {
+                if el >= next_status {
+                    next_status = el + 60;
+                    let line = status_line(&shared.lock().unwrap(), prev + el, positions.load(Ordering::Relaxed), "running");
+                    let _ = write_atomic(&d.join("status.txt"), format!("{line}\n").as_bytes());
+                    if !cfg.quiet {
+                        eprintln!("  {line}");
+                    }
+                }
+                if el >= next_save {
+                    next_save = el + cfg.save_secs.max(1);
+                    let data = shared.lock().unwrap().serialise(prev + el);
+                    if let Err(e) = write_atomic(&d.join("tree.bin"), &data) {
+                        eprintln!("  WARNING: could not save progress: {e}");
+                    }
+                }
+            }
+            if done || stop.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+        cv.notify_all();
+    });
+    let el = t0.elapsed().as_secs();
+    let mut tree = shared.into_inner().unwrap();
+    tree.prev_secs = prev + el;
+    let value = tree.root_value();
+    let pos = positions.load(Ordering::Relaxed);
+    if let Some(d) = dir {
+        let state = match value {
+            1 => "ALICE_WINS_RACE",
+            0 => "BOB_WINS_RACE",
+            _ => "stopped",
+        };
+        if let Err(e) = write_atomic(&d.join("tree.bin"), &tree.serialise(prev + el)) {
+            eprintln!("  WARNING: could not save progress: {e}");
+        }
+        let line = status_line(&tree, prev + el, pos, state);
+        let _ = write_atomic(&d.join("status.txt"), format!("{line}\n").as_bytes());
+        if !cfg.quiet {
+            eprintln!("  {line}");
+        }
+    }
+    (PnOut { value, tree_nodes: tree.nodes.len(), jobs: tree.jobs, solved_jobs: tree.solved_jobs, positions: pos, secs: prev + el }, tree)
+}
+
+/// race-pn <n> <dir> <ttbits> <threads> <budget> <hours> [pre1 pre2 wA_own wA_block wB_own wB_block save_secs]
+#[allow(clippy::too_many_arguments)]
+pub fn race_pn(n: usize, dir: &Path, bits: u32, threads: usize, budget: u64, hours: f64, pre1: u64, pre2: u64, wts: [u32; 4], save_secs: u64) {
+    let g = BGeom::new(n);
+    std::fs::create_dir_all(dir).expect("cannot create the run folder");
+    let stop_file = dir.join("STOP");
+    if stop_file.exists() {
+        let _ = std::fs::remove_file(&stop_file);
+    }
+    let tt = TT2::new(bits);
+    let ttmb = TT2::new(bits);
+    let dummy = AtomicBool::new(false);
+    let tree_path = dir.join("tree.bin");
+    let tree = if tree_path.exists() {
+        match Tree::load(&tree_path, n) {
+            Ok(t) => {
+                eprintln!("  resuming: {} positions in the tree, {} still open, {}s already spent", t.nodes.len(), t.open, t.prev_secs);
+                t
+            }
+            Err(e) => {
+                eprintln!("STOPPED: {e}. Nothing was changed. Move that file away to start afresh.");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        let s = RSearch::new(&g, &tt, &ttmb, &dummy);
+        let st = RState::new(&g);
+        Tree::new(n, 0, 0, true, s.key(&st, true))
+    };
+    let cfg = PnCfg { threads, budget, pre1, pre2, wts, secs: (hours * 3600.0) as u64, save_secs, quiet: false };
+    let (out, _) = run_pn(&g, &tt, &ttmb, tree, &cfg, Some(dir));
+    let who = match out.value {
+        1 => "ALICE wins the race (red 4-clique, no blue 4-clique)",
+        0 => "BOB wins the race",
+        _ => "undecided (stopped, progress saved)",
+    };
+    println!(
+        "race-pn n={n}: {who}  tree={} jobs={} answered={} positions_this_session={} total_time={}s fill={:.4}/{:.4}",
+        out.tree_nodes,
+        out.jobs,
+        out.solved_jobs,
+        out.positions,
+        out.secs,
+        tt.fill(),
+        ttmb.fill()
+    );
+}
+
+/// pn-test <n> <count> <seed> <maxfree> <budget> <threads>: random positions, the job tree
+/// (with a tiny budget so that it really has to split positions) against the slow solver.
+/// Every third position is also stopped half-way, saved, loaded and finished.
+pub fn pn_test(n: usize, count: u64, seed: u64, maxfree: usize, budget: u64, threads: usize) {
+    let g = BGeom::new(n);
+    let dummy = AtomicBool::new(false);
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let (mut bad, mut awins, mut maxtree, mut jobs, mut reloads) = (0u64, 0u64, 0usize, 0u64, 0u64);
+    for it in 0..count {
+        let nfree = 1 + (next() as usize) % maxfree.min(g.m);
+        let pred = 30 + next() % 50;
+        let mut order: Vec<usize> = (0..g.m).collect();
+        for i in (1..g.m).rev() {
+            let j = (next() % (i as u64 + 1)) as usize;
+            order.swap(i, j);
+        }
+        let (mut red, mut blue) = (0u64, 0u64);
+        for &e in &order[nfree..] {
+            if next() % 100 < pred {
+                red |= 1 << e;
+            } else {
+                blue |= 1 << e;
+            }
+        }
+        let alice = next() & 1 == 0;
+        let tt = TT2::new(12);
+        let ttmb = TT2::new(12);
+        let key = RSearch::new(&g, &tt, &ttmb, &dummy).key(&RState::from_masks(&g, red, blue), alice);
+        let mut cfg = PnCfg { threads, budget: budget + it % 5, pre1: if it % 2 == 0 { 0 } else { 3 + it % 7 }, pre2: if it % 3 == 0 { 0 } else { 2 + it % 9 }, wts: [1 + (it % 3) as u32, 1, 1, 1 + (it % 2) as u32], secs: 600, save_secs: 600, quiet: true };
+        let mut tree = Tree::new(n, red, blue, alice, key);
+        if it % 3 == 0 {
+            // stop almost at once, save, load, carry on
+            cfg.secs = 0;
+            let (_, t) = run_pn(&g, &tt, &ttmb, tree, &cfg, None);
+            tree = Tree::parse(&t.serialise(0), n, "test copy").expect("saved tree did not load");
+            if tree.nodes.len() != t.nodes.len() {
+                bad += 1;
+                println!("RELOAD MISMATCH red={red:#x} blue={blue:#x}");
+            }
+            reloads += 1;
+            cfg.secs = 600;
+        }
+        let (out, _) = run_pn(&g, &tt, &ttmb, tree, &cfg, None);
+        let mut memo = HashMap::new();
+        let slow = brute(&g, red, blue, alice, &mut memo);
+        if out.value != slow as i8 {
+            bad += 1;
+            if bad <= 5 {
+                println!("MISMATCH red={red:#x} blue={blue:#x} alice_to_move={alice} tree={} slow={slow}", out.value);
+            }
+        }
+        awins += slow as u64;
+        maxtree = maxtree.max(out.tree_nodes);
+        jobs += out.jobs;
+    }
+    println!("pn-test n={n} count={count} maxfree={maxfree} budget={budget} threads={threads} alice_wins={awins} jobs={jobs} biggest_tree={maxtree} reloads={reloads} mismatches={bad}");
+}

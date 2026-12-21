@@ -1,8 +1,11 @@
+mod big;
 mod brute;
 mod canon;
 mod full;
 mod geom;
 mod mb;
+mod pn;
+mod race;
 mod run;
 mod tt;
 
@@ -257,6 +260,23 @@ fn main() {
             std::path::Path::new(a.get(4).map(|s| s.as_str()).unwrap_or("run")),
             std::path::Path::new(a.get(5).map(|s| s.as_str()).unwrap_or("strategy.txt")),
         ),
+        "mb2" => big::mb2(num(2, 10) as usize, num(3, 24) as u32, num(4, 540), num(5, 1) != 0),
+        "race" => race::race(num(2, 10) as usize, num(3, 24) as u32, num(4, 540), [num(5, 1) as u32, num(6, 1) as u32, num(7, 1) as u32, num(8, 1) as u32], num(9, 0)),
+        "race-pn" => pn::race_pn(
+            num(2, 10) as usize,
+            std::path::Path::new(a.get(3).map(|s| s.as_str()).unwrap_or("run-pn")),
+            num(4, 24) as u32,
+            num(5, 7) as usize,
+            num(6, 200000),
+            a.get(7).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.1),
+            num(8, 20000),
+            num(9, 20000),
+            [num(10, 2) as u32, num(11, 1) as u32, num(12, 1) as u32, num(13, 2) as u32],
+            num(14, 600),
+        ),
+        "pn-test" => pn::pn_test(num(2, 6) as usize, num(3, 500), num(4, 1), num(5, 12) as usize, num(6, 4), num(7, 2) as usize),
+        "race-test" => race::race_test(num(2, 6) as usize, num(3, 1000), num(4, 1), num(5, 12) as usize),
+        "selftest-canon2" => big::selftest_canon(num(2, 10) as usize, num(3, 100000), num(4, 1)),
         "test-mb-brute" => test_mb_brute(num(2, 5) as usize),
         "test-full-brute" => test_full_brute(num(2, 5) as usize),
         "test-mb-random" => test_random(num(2, 9) as usize, num(3, 1000), num(4, 1), false),
