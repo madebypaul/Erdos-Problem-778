@@ -1,26 +1,19 @@
-# The clique game on 9 and 10 points (two cases of Erdős Problem #778)
+# Erdős Problem #778: the clique game on 9 and 10 points
 
-> **Status on 21 December 2026: CHECKED. Bob wins the clique game on 9 points and on 10 points.**
->
-> **9 points (checked 20 December).** The solver found a winning strategy for Bob. The strategy is saved in
-> this repo. A separate checker, written in a different language and sharing no code with the solver,
-> replayed every possible Alice move against it and passed. It also rejected eight deliberately broken
-> copies of the strategy.
->
-> **10 points (checked 21 December).** Bob can always build a blue 4-clique and, in the same game, stop
-> every red 5-clique. So Alice's best clique is never strictly bigger than Bob's, and ties go to Bob. The
-> opening part of Bob's strategy is saved in this repo. A separate checker plays it against every Alice move
-> that could matter and works out everything below it with its own search. It passed, and it rejected
-> deliberately broken strategies. Details are in "Beyond 9 points" near the bottom.
->
-> What "checked" means here: an independent program confirms the solver's answer and anyone can rerun both.
-> No human has yet reviewed the pen-and-paper steps or the code. Treat this as a computer-checked claim that
-> still deserves a second pair of eyes, not as a published theorem.
->
-> **11 points and beyond: OPEN.** These are two board sizes. This does not solve Erdős Problem #778.
+**Bob, who moves second, wins the clique game on 9 points and on 10 points, two boards for which I found no published answer. A Rust solver found both wins and separate JavaScript checkers confirmed them, but no human has reviewed the work yet, and Erdős Problem #778 itself is still open.**
 
-Work by Claude (an AI model), run on the repo owner's laptop (i5-13420H, 16 GB, no graphics card).
-Everything below can be rerun; the commands are at the bottom.
+| Board | How Bob wins | What is saved | Independent check |
+|---|---|---|---|
+| **9 points** | He blocks every red 4-clique | [All 777,658 replies](certificate/strategy-9.txt.gz) | Passed: 10,081,061 Alice moves tried, 47 seconds |
+| **10 points** | He builds a blue 4-clique and stops every red 5-clique in the same game | [799 opening replies](certificate/strategy-10-combined-top.txt); the checker works out the rest | Passed: about 2 hours on 7 cores |
+
+**The game.** Alice and Bob take turns colouring the lines between *n* points, Alice red and Bob blue. Alice moves first, and wins only if her biggest one-colour group (clique) is strictly bigger than Bob's. Erdős guessed that Bob always wins from 3 points up.
+
+**What was known.** Bob wins on 3 to 8 points ([Cambie and Provoost, 2025](https://arxiv.org/abs/2505.03497)) and on at least 3/4 of all board sizes ([Malekshahian and Spiro, 2024](https://arxiv.org/abs/2410.18304)).
+
+**Who did the work.** Claude, an AI model, wrote the solver, the checkers and the proofs, run on my laptop (i5-13420H, 16 GB, no graphics card). The solver and checkers share no code, and the checkers rejected strategies that were broken on purpose. That guards against a coding slip, not against one wrong idea in both. If you find a mistake, please open an issue. Commands to rerun everything are under [Rerun it](#rerun-it).
+
+*Also written: Erdos Problem 778, Erdos #778.*
 
 ## Short version
 
@@ -373,7 +366,7 @@ plus the hand proofs of Facts 1, 2, 3, 7 and B.
   short and are written out above so that they can be read and attacked.
 - **The hand proofs are not machine-checked.** Facts 1, 2 and 3 were brute-forced on 5 and 6 points only.
 - **The danger endings lean on Fact 3** and are not all played out (see "The independent checker").
-- **One board size.** This says nothing about 10 points or more, and it does not solve Erdős Problem #778.
+- **Two board sizes.** This says nothing about 11 points or more, and it does not solve Erdős Problem #778.
 - **"Not published" means "not found by me".**
 
 ## Beyond 9 points: 10 points checked, 11 and up open
