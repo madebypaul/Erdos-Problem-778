@@ -78,7 +78,8 @@ def fig_board():
     canvas(b, (-1.3, 9.2), (-10.9, 0.6))
     for j in range(9):
         label(b, -0.7, -j - 0.5, f"${j}$", 9)
-        label(b, j + 0.5, -9.45, f"${j}$", 9)
+        if j < 8:
+            label(b, j + 0.5, -9.45, f"${j}$", 9)
         for i in range(j):
             b.add_patch(Rectangle((i, -j - 1), 1, 1, fill=False, ec=K, lw=0.5))
             on = i in quad and j in quad
@@ -86,7 +87,7 @@ def fig_board():
                 b.add_patch(Rectangle((i + .07, -j - .93), .86, .86, fill=False, ec=K, lw=1.8))
             label(b, i + 0.5, -j - 0.52, f"${j * (j - 1) // 2 + i}$", 9)
     label(b, -1.15, -4.5, "$j$")
-    label(b, 9.1, -10.0, "$i$")
+    label(b, 8.6, -9.45, "$i$")
     label(b, 4, -10.6, r"(b) edge index $e(i,j)=\binom{j}{2}+i,\ \ i<j$")
     save(fig, "fig1-board")
 
