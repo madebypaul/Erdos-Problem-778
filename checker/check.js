@@ -13,7 +13,7 @@
 //
 // Words used below.  A 4-clique is LIVE while it has no blue line.  A line is LIVE while it lies in
 // a live 4-clique.  DANGER = sum over live 4-cliques of 2^(red lines in it) / 64.
-// Lemmas leaned on (they are Facts 1, 2 and 3 in the README, proved there by hand; --selftest
+// Lemmas leaned on (they are Lemmas 1, 2 and 3 in docs/n9.md, proved there by hand; --selftest
 // confirms them by brute force on small boards):
 //   L1  an extra blue line, or having the move instead of Alice, never hurts Bob
 //   L2  lines that are not live do not matter: painting them all blue does not change who wins
