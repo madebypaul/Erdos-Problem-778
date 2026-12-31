@@ -8,9 +8,9 @@ The solver is not needed to check the results. Commands are run from the reposit
 
 | result | command | time |
 |---|---|---|
-| Theorem 9 | `node checker/check.js certificate/strategy-9.txt.gz` | 1 min |
-| Theorem 10 | `node checker/check10c.js certificate/strategy-10-combined-top.txt --dir runs/check10c --workers 7` | 2 h on 7 cores, 1 GB |
-| Theorem 10, walk through the file only | `node checker/check10c.js certificate/strategy-10-combined-top.txt --walk-only` | seconds |
+| Result 9 | `node checker/check.js certificate/strategy-9.txt.gz` | 1 min |
+| Result 10 | `node checker/check10c.js certificate/strategy-10-combined-top.txt --dir runs/check10c --workers 7` | 2 h on 7 cores, 1 GB |
+| Result 10, walk through the file only | `node checker/check10c.js certificate/strategy-10-combined-top.txt --walk-only` | seconds |
 | blue $K_4$ on $K_{10}$ | `node checker/check10.js certificate/strategy-10-bob-builds.txt.gz` | 1 min |
 
 A checker prints `PASS` and exits with code 0 only if everything holds. Otherwise it prints `REJECTED` (`REJECT` in `check10c.js`) with the reason and exits with code 1. `check10c.js` exits with code 3 if it is stopped early; the same command resumes it. To stop it, create an empty file `STOP` in its run directory. Progress is in `status.txt` there. For a run from nothing, give a new directory with `--dir`.
