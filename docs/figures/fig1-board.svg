@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
   "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
-<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="470.643925pt" height="234.840583pt" viewBox="0 0 470.643925 234.840583" xmlns="http://www.w3.org/2000/svg" version="1.1">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="470.599064pt" height="234.840583pt" viewBox="0 0 470.599064 234.840583" xmlns="http://www.w3.org/2000/svg" version="1.1">
  <metadata>
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
@@ -21,8 +21,8 @@
  <g id="figure_1">
   <g id="patch_1">
    <path d="M 0 234.840583 
-L 470.643925 234.840583 
-L 470.643925 0 
+L 470.599064 234.840583 
+L 470.599064 0 
 L 0 0 
 z
 " style="fill: #ffffff"/>
@@ -1982,68 +1982,62 @@ z
     </g>
    </g>
    <g id="text_56">
-    <!-- $8$ -->
-    <g transform="translate(446.54809 199.839588) scale(0.09 -0.09)">
-     <use xlink:href="#Cmr10-4d" transform="translate(0 0.390625)"/>
-    </g>
-   </g>
-   <g id="text_57">
     <!-- $28$ -->
     <g transform="translate(293.88696 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-31" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-4d" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_58">
+   <g id="text_57">
     <!-- $29$ -->
     <g transform="translate(312.688351 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-31" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-16" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_59">
+   <g id="text_58">
     <!-- $30$ -->
     <g transform="translate(331.489742 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-6e" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-28" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_60">
+   <g id="text_59">
     <!-- $31$ -->
     <g transform="translate(350.291134 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-6e" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-64" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_61">
+   <g id="text_60">
     <!-- $32$ -->
     <g transform="translate(369.092525 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-6e" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-31" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_62">
+   <g id="text_61">
     <!-- $33$ -->
     <g transform="translate(387.893916 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-6e" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-6e" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_63">
+   <g id="text_62">
     <!-- $34$ -->
     <g transform="translate(406.695307 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-6e" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-3b" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_64">
+   <g id="text_63">
     <!-- $35$ -->
     <g transform="translate(425.496699 182.354294) scale(0.09 -0.09)">
      <use xlink:href="#Cmr10-6e" transform="translate(0 0.390625)"/>
      <use xlink:href="#Cmr10-78" transform="translate(50 0.390625)"/>
     </g>
    </g>
-   <g id="text_65">
+   <g id="text_64">
     <!-- $j$ -->
     <g transform="translate(265.054664 107.250025) scale(0.11 -0.11)">
      <defs>
@@ -2093,9 +2087,9 @@ z
      <use xlink:href="#Cmmi10-69" transform="translate(0 0.890625)"/>
     </g>
    </g>
-   <g id="text_66">
+   <g id="text_65">
     <!-- $i$ -->
-    <g transform="translate(458.153925 210.679377) scale(0.11 -0.11)">
+    <g transform="translate(448.753229 200.338612) scale(0.11 -0.11)">
      <defs>
       <path id="Cmmi10-37" d="M 500 459 
 Q 500 578 550 709 
@@ -2143,7 +2137,7 @@ z
      <use xlink:href="#Cmmi10-37" transform="translate(0 0.890625)"/>
     </g>
    </g>
-   <g id="text_67">
+   <g id="text_66">
     <!-- (b) edge index $e(i,j)=\binom{j}{2}+i,\ \ i&lt;j$ -->
     <g transform="translate(274.431829 222.130583) scale(0.11 -0.11)">
      <defs>
