@@ -192,8 +192,8 @@ def fig_status():
         label(ax, 24.3, y, r"$\cdots$", 11)
     ax.plot([-5.2, 24.8], [-1.45, -1.45], color=K, lw=0.7)
     for x, y, kd, s in [(-4.8, -2.3, "A", "Alice wins"), (-4.8, -3.3, "P", "Bob wins; in a paper (Cambie-Provoost)"),
-                        (-4.8, -4.3, "V", "Bob wins; computer proof, re-run or rebuilt by others"),
-                        (11.2, -2.3, "C", "Bob wins; computer proof, not yet fully re-verified"),
+                        (-4.8, -4.3, "V", "Bob wins; computer-assisted, re-run or rebuilt by others"),
+                        (11.2, -2.3, "C", "Bob wins; computer-assisted, not yet fully re-verified"),
                         (11.2, -3.3, "?", "open")]:
         mark(x, y, kd)
         label(ax, x + 0.75, y, s, 10, ha="left")
