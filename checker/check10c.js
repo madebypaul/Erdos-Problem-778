@@ -13,7 +13,7 @@
 //   2. every position the file does not cover is handed to this program's own search, which must
 //      prove "Bob wins from here" with no help from the file or the solver.
 // It prints PASS only if every such position was proved. The search may only say "Bob wins" for
-// reasons listed in the README (rules E1, E1', E2', S2, R4' and the wasted-line rules D1, D2);
+// reasons proved in docs/n10.md (rules E1, E1', E2', S2, R4' and the wasted-line rules D1, D2);
 // everything else in it (move order, which Bob moves to try) cannot make a wrong "Bob wins".
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os');

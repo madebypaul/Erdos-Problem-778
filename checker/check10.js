@@ -19,7 +19,7 @@
 // a live 4-clique.  A THREAT is a live 4-clique with five blue lines; its sixth line is free.
 // What the check leans on:
 //   B2  lines that are not live do not matter: painting them all red does not change who wins
-//       (README Fact 2 with the two colours swapped; --selftest confirms it by brute force)
+//       (docs/n9.md, Lemma 2 (Fact 2), with the two colours swapped; --selftest confirms it by brute force)
 //   relabelling the points does not change who wins
 //   "wins by threats only" needs no lemma: it is an explicit line of play, tried move by move.
 //   Bob colours a line that makes a threat. Two different sixth lines: Alice can take only one,
