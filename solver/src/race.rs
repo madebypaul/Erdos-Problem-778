@@ -7,7 +7,7 @@
 //! clique is at least 4, Bob's is at most 3). If Bob wins the race game the real game is
 //! still open only through red 5-cliques.
 //!
-//! Search rules used (each one is argued in the README):
+//! Search rules used (see docs/n10.md, section 6):
 //!   * a blue 4-clique needing one more line, Bob to move  -> Bob wins
 //!   * the same with Alice to move -> she must take that line (two such lines -> Bob wins)
 //!   * red danger score below 1 with Bob to move -> Bob wins by pure blocking
