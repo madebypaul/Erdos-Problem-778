@@ -18,7 +18,7 @@ This repository contributes to part (i) only.
 
 ![Status of the three games](figures/fig4-status.svg)
 
-*Figure 1. Known outcomes for small $n$. Hatched: the computation or formal proof was re-run or rebuilt by someone other than its author. Neither hatched nor open squares imply human refereeing.*
+**Figure 1.** Known outcomes for small $n$. Hatched: the computation or formal proof was re-run or rebuilt by someone other than its author. Neither hatched nor open squares imply human refereeing.
 
 | part | state of knowledge | open |
 |---|---|---|
@@ -58,7 +58,7 @@ The nine-vertex results were obtained independently. The dates are those of the 
 
 ![Strategy stealing](figures/fig5-transfer.svg)
 
-*Figure 2. The arguments of Malekshahian and Spiro, redrawn after [MS, Figs. 1, 2, 4]. Solid: red. Dashed: blue. In each case Bob plays Alice's winning strategy for $K_n$ inside the oval. (a) He concedes every edge at $v$. (b) He concedes every edge from $v_1,v_2$ to $K_n$ and keeps $v_1v_2$. (c) He keeps $uv_1,uv_2$, concedes the edges from $u$, and answers $v_ix$ with $v_{3-i}x$.*
+**Figure 2.** The arguments of Malekshahian and Spiro, redrawn after [MS, Figs. 1, 2, 4]. Solid: red. Dashed: blue. In each case Bob plays Alice's winning strategy for $K_n$ inside the oval. (a) He concedes every edge at $v$. (b) He concedes every edge from $v_1,v_2$ to $K_n$ and keeps $v_1v_2$. (c) He keeps $uv_1,uv_2$, concedes the edges from $u$, and answers $v_ix$ with $v_{3-i}x$.
 
 For (a), let $G_R',G_B'$ be the graphs inside $K_n$, where Bob moves first and wins. Then
 
